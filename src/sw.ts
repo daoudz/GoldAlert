@@ -20,12 +20,20 @@ const ICON = './pwa-192x192.png';
 async function backgroundCheck() {
   const settings = await get<Settings>('settings');
   if (!settings?.notify?.enabled) return;
-  const ctx = await get<{ prevClose: number; rates: Record<string, number> }>('ctx');
+  const ctx = await get<{ prevClose: number; candleClose?: number; candleSource?: string; rates: Record<string, number> }>('ctx');
   if (!ctx) return;
-  const spot = await fetchSpot();
+  const spot = await fetchSpot(ctx.candleSource);
   const prev = (await get<AlertState>('alertState')) ?? {};
   const { messages, state } = evaluateAlerts(
-    { price: spot.price, prevClose: ctx.prevClose, rates: ctx.rates, now: Date.now() },
+    {
+      price: spot.price,
+      prevClose: ctx.prevClose,
+      candleClose: ctx.candleClose,
+      priceSource: spot.source,
+      candleSource: ctx.candleSource,
+      rates: ctx.rates,
+      now: Date.now(),
+    },
     settings.notify,
     settings,
     prev,

@@ -87,10 +87,15 @@ export function timeAgo(ms: number, now = Date.now(), lang: Lang = 'en'): string
 export const WEEKDAYS = WEEKDAYS_I18N.en;
 
 export function formatHour(h: number, lang: Lang = 'en'): string {
-  const d = new Date(2000, 0, 1, h);
-  return d.toLocaleTimeString(localeFor(lang), { hour: 'numeric' });
+  const d = new Date(Date.UTC(2000, 0, 1, h));
+  return `${d.toLocaleTimeString(localeFor(lang), { hour: 'numeric', timeZone: 'UTC' })} UTC`;
 }
 
 export function formatDay(sec: number, lang: Lang = 'en'): string {
-  return new Date(sec * 1000).toLocaleDateString(localeFor(lang), { weekday: 'short', month: 'short', day: 'numeric' });
+  return new Date(sec * 1000).toLocaleDateString(localeFor(lang), {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
 }

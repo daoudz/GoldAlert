@@ -34,9 +34,16 @@ export interface AlertInput {
   price: number;
   /** yesterday's close, USD/oz */
   prevClose: number;
+  /** optional source name for `price` */
+  priceSource?: string;
+  /** optional source name for `prevClose` / `candleClose` */
+  candleSource?: string;
+  /** optional latest close from `candleSource` (used when `priceSource !== candleSource` so 1d change stays single-feed) */
+  candleClose?: number;
   rates: Record<string, number>;
   now: number;
   action?: Action;
+  headline?: string;
   summary?: string;
 }
 
@@ -57,12 +64,22 @@ export function evaluateAlerts(
   const lang: Lang = display.lang ?? 'en';
   const state: AlertState = { ...prev, firedTargets: [...(prev.firedTargets ?? [])] };
   const messages: AlertMessage[] = [];
-  const shown = priceIn(input.price, input.rates, display);
+
+  // Never mix feeds when computing 1-day change or display price for move alerts.
+  const mixedSources = Boolean(input.priceSource && input.candleSource && input.priceSource !== input.candleSource);
+  const singleFeedPrice = mixedSources
+    ? input.candleClose && input.candleClose > 0
+      ? input.candleClose
+      : null
+    : input.price;
+
+  const displayRefPrice = singleFeedPrice ?? input.price;
+  const shown = priceIn(displayRefPrice, input.rates, display);
   const shownStr = `${formatMoney(shown, display.currency, false, lang)} (${describePrefs(display, lang)})`;
 
-  // --- big daily moves
-  if (input.prevClose > 0 && notify.bigMovePct > 0) {
-    const chg = input.price / input.prevClose - 1;
+  // --- big daily moves (computed strictly from a single feed; suppressed if feeds are mixed without candleClose)
+  if (singleFeedPrice != null && input.prevClose > 0 && notify.bigMovePct > 0) {
+    const chg = singleFeedPrice / input.prevClose - 1;
     const day = new Date(input.now).toISOString().slice(0, 10);
     const bucket = Math.sign(chg) * Math.floor(Math.abs(chg * 100) / notify.bigMovePct);
     if (state.moveDay !== day) {
@@ -110,7 +127,7 @@ export function evaluateAlerts(
         kind: 'signal',
         tag: 'signal',
         priority: input.action.startsWith('strong') ? 5 : 4,
-        title: `${g === 'buy' ? '🟢' : '🔴'} ${actText.headline}`,
+        title: `${g === 'buy' ? '🟢' : '🔴'} ${input.headline ?? actText.headline}`,
         body: `${input.summary ?? actText.summary} ${priceWord}: ${shownStr}.`,
       });
     }
@@ -120,7 +137,7 @@ export function evaluateAlerts(
   // --- user price targets
   for (const t of notify.targets) {
     if (state.firedTargets!.includes(t.id)) continue;
-    const v = priceIn(input.price, input.rates, t);
+    const v = priceIn(displayRefPrice, input.rates, t);
     const hit = t.direction === 'below' ? v <= t.price : v >= t.price;
     if (hit) {
       state.firedTargets!.push(t.id);

@@ -59,19 +59,19 @@
 ### 1. Check Live Gold Prices & Your Gold's Value (`Home` Tab)
 1. **Pick your Language & Currency:** Use the language pill (`🇬🇧 English`, `🇸🇦 العربية`, `🇫🇷 Français`, `🇵🇰 اردو`) and currency pill (`🇺🇸 USD`, `🇪🇺 EUR`, `🇬🇧 GBP`, `🇸🇦 SAR`, `🇦🇪 AED`, `🇰🇼 KWD`, `🇪🇬 EGP`, `🇹🇷 TRY`, `🇮🇳 INR`, `🇵🇰 PKR`, and 17 more) in the top header.
 2. **Switch Karat & Weight Unit:** Tap `24K`, `22K`, `21K`, or `18K` on the main price card, or switch between **Gram (`g`)**, **Ounce (`oz`)**, and **Tola** in the prices table.
-3. **Calculate Your Gold's Worth:** Under **"How much is my gold worth?"**, enter the weight, unit, and karat of your jewellery, coin, or bar to see its instant market value.
+3. **Calculate Your Gold's Worth & Shop Price:** Under **"How much is my gold worth?"**, enter the weight, unit, karat, and an optional **making charge / premium** (per unit or `%`), with **15% VAT** included by default, to see both the pure melt value and estimated retail shop price.
 
 ### 2. Know Whether to Buy, Wait, or Sell (`Advice` Tab)
 You don't need to read complex trading charts—open the **Advice** tab for a simple summary:
-- **The Signal Gauge (`SELL` ↔ `WAIT` ↔ `BUY`):** Combines 5 market checks into a single recommendation (`Great time to buy`, `Good time to buy`, `Wait — no clear signal`, `Consider selling`, or `Good time to sell`) along with a **Signal Strength (%)** bar.
+- **The Signal Gauge (`SELL` ↔ `WAIT` ↔ `BUY`):** Combines 5 market checks into a single recommendation along with a **Signal Strength (`Low` / `Medium` / `High`)** indicator.
 - **"Why? (in plain words)":** Explains each of the 5 factors with a simple 👍 (favours buying), 👎 (favours waiting/selling), or ➖ (neutral):
-  1. **Long-Term Trend:** Compares the 50-day average against the 200-day average.
-  2. **Normal Price Range:** Checks whether today's price is near the cheap bottom or expensive top of its 20-day Bollinger range.
-  3. **Buying/Selling Pressure (RSI):** Detects when gold is oversold (bargain zone, `<30`) or overbought (`>70`).
-  4. **Short-Term Momentum (MACD):** Spots when upward or downward momentum is accelerating.
-  5. **7-Day Forecast:** Projects the next 7 days using damped Holt linear exponential smoothing with an **80% confidence band**.
-- **Smart Price Targets:** Shows a suggested **Good price to BUY** and **Good price to SELL**—click **🔔 Alert me** next to either one to create a price alert in one tap.
-- **Best Time to Buy:** Displays which **day of the week** and **hour of the day** (in your local time) have historically been cheapest over the past year, plus the lowest projected day in the upcoming 7-day forecast.
+  1. **Long-Term & Medium-Term Trend (35%):** Compares the 50-day average against the 200-day average and price against the 50-day average.
+  2. **Price vs. 20-Day & 50-Day Range (25%):** Identifies dips in uptrends and stretched rallies above the 50-day average (never calling gold expensive below its 50-day average; short bounces in downtrends show *"Downtrend, short bounce, wait"*).
+  3. **Buying/Selling Pressure — RSI (15%):** Detects oversold zones (`<30`) and overbought spikes above the 50-day trend (`>70`).
+  4. **Short-Term Momentum — MACD (15%):** Spots when upward or downward momentum is accelerating.
+  5. **7-Day Forecast (10%):** Projects the next 7 days using damped Holt linear exponential smoothing with an **80% confidence band** (shown as *flat* whenever the projected move is within 1 daily $\sigma$).
+- **Smart Price Targets:** Shows a suggested **Good price to BUY** (always below current price) and **Good price to SELL** (always above current price, or *Target reached* when passed)—click **🔔 Alert me** next to either one to create a price alert in one tap.
+- **Best Time to Buy:** Displays which **day of the week (UTC)** has historically been cheapest over the past year (and **hour of the day in UTC** when at least 12 weeks of hourly history are available).
 
 ### 3. Explore the Interactive Chart (`Chart` Tab)
 - Switch between **Line** and **Candles** and choose a timeframe: `1D` (Today), `1W` (Week), `1M` (Month), `3M` (3 Months), `1Y` (Year), or `ALL`.
@@ -100,12 +100,32 @@ You don't need to read complex trading charts—open the **Advice** tab for a si
 
 ---
 
+## 📊 2-Year Advice Engine Backtest
+
+[`scripts/backtest.ts`](scripts/backtest.ts) replays `analyze()` strictly causally day-by-day on 2 full years (`730` evaluated days, with 200-day SMA warmup) of daily PAXG-USD data (`2024-12-01 → 2026-11-30`) and measures 7-day forward returns per signal against Buy & Hold:
+
+| Signal | Samples | Hit Rate | Avg Next-7d Return | vs. Buy & Hold |
+| :--- | ---: | ---: | ---: | ---: |
+| `strong-buy` | 144 | 65.3% up | +0.90% | +0.52% |
+| `buy` | 357 | 65.8% up | +0.88% | +0.50% |
+| `hold` | 56 | 37.5% up | −0.10% | −0.48% |
+| `sell` | 92 | 62.0% down | −0.54% | −0.92% |
+| `strong-sell` | 81 | 56.8% down | −1.37% | −1.75% |
+| **Buy & Hold (all days)** | **730** | **57.5% up** | **+0.38%** | **+0.00%** |
+| **Long-on-Buy / Cash-on-Wait-Sell** | **730** | — | **+0.61%/wk (exposure 69%)** | **+0.35% risk-adj** |
+
+- **Combined Buy (`501` days):** `+0.89%` avg next-7-day return vs. `+0.38%` Buy & Hold.
+- **Combined Sell (`173` days):** `−0.92%` avg next-7-day return (`~60%` followed by a down week).
+- Re-run anytime with `npm run backtest`.
+
+---
+
 ## 🛠️ Tech Stack & Local Development
 
 - **UI:** [Preact](https://preactjs.com/) + [`@preact/signals`](https://github.com/preactjs/signals) + TypeScript + Vite
 - **Charts:** TradingView [`lightweight-charts`](https://github.com/tradingview/lightweight-charts) + custom SVG gauges & forecast fans
 - **Offline & Background Sync:** `vite-plugin-pwa` (Workbox `injectManifest` Service Worker + `idb-keyval`)
-- **Live Data Sources (Keyless, CORS-Enabled, Auto-Fallback):** `gold-api.com` (XAU spot), `Binance` / `Coinbase` / `Kraken` (`PAXG` spot & OHLC candles), `open.er-api.com` & `frankfurter.app` (FX rates)
+- **Live Data Sources (Single-Feed PAXG-USD, Keyless, CORS-Enabled, Parallel `Promise.any` 4s Timeout):** `Kraken` / `Coinbase` (`PAXG-USD` spot & OHLC candles preferred; `Binance` last fallback), `open.er-api.com` & `frankfurter.app` (FX rates)
 
 ```bash
 # Install dependencies
@@ -114,8 +134,9 @@ npm install
 # Start local development server
 npm run dev
 
-# Run unit tests & typecheck
+# Run unit tests, 2-year backtest & typecheck
 npm test
+npm run backtest
 npm run typecheck
 
 # Test live price + recommendation + alert engine in dry-run mode

@@ -1,7 +1,7 @@
-import { signal, computed, effect } from '@preact/signals';
+import { signal, computed, effect, batch } from '@preact/signals';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { Candle, Lang, Settings, Spot } from './lib/types.ts';
-import { fetchCandles, fetchFx, fetchSpot, scaleCandles } from './lib/data.ts';
+import { fetchCandles, fetchFx, fetchMarketBundle, fetchSpot } from './lib/data.ts';
 import type { Interval } from './lib/data.ts';
 import { analyze } from './lib/analysis.ts';
 import { convert, FALLBACK_RATES } from './lib/units.ts';
@@ -12,7 +12,7 @@ import type { TranslationKey } from './lib/i18n.ts';
 // ------------------------------------------------------------------ settings
 
 const SETTINGS_KEY = 'goldalert.settings.v1';
-const CACHE_KEY = 'goldalert.cache.v1';
+const CACHE_KEY = 'goldalert.cache.v2';
 
 function guessLang(): Lang {
   const langs = typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : [];
@@ -87,8 +87,10 @@ interface Cached {
   spot: Spot | null;
   daily: Candle[];
   hourly: Candle[];
+  month4h: Candle[];
   rates: Record<string, number>;
-  basis: number;
+  source?: string;
+  fxSource?: string;
 }
 function loadCache(): Partial<Cached> {
   try {
@@ -101,18 +103,21 @@ const cached = loadCache();
 
 export const spot = signal<Spot | null>(cached.spot ?? null);
 export const prevSpot = signal<number | null>(null);
-/** raw PAXG candles */
 export const dailyRaw = signal<Candle[]>(cached.daily ?? []);
 export const hourlyRaw = signal<Candle[]>(cached.hourly ?? []);
-/** spot / PAXG ratio captured when candles were loaded */
-export const basis = signal<number>(cached.basis ?? 1);
+export const month4hRaw = signal<Candle[]>(cached.month4h ?? []);
 export const rates = signal<Record<string, number>>({ ...FALLBACK_RATES, ...(cached.rates ?? {}) });
-export const sources = signal<{ spot?: string; candles?: string; fx?: string }>({});
+export const sources = signal<{ spot?: string; candles?: string; fx?: string }>({
+  spot: cached.source ?? cached.spot?.source,
+  candles: cached.source,
+  fx: cached.fxSource,
+});
 export const status = signal<{ loading: boolean; error?: string; lastOk?: number }>({ loading: true });
 
 export const rate = computed(() => rates.value[settings.value.currency] ?? 1);
-export const daily = computed(() => scaleCandles(dailyRaw.value, basis.value));
-export const hourly = computed(() => scaleCandles(hourlyRaw.value, basis.value));
+export const daily = computed(() => dailyRaw.value);
+export const hourly = computed(() => hourlyRaw.value);
+export const month4h = computed(() => month4hRaw.value);
 
 /** Convert USD/oz into the user's display currency/unit/karat */
 export function toDisplay(usdOz: number, karat = settings.value.karat, unit = settings.value.unit): number {
@@ -126,6 +131,15 @@ export function unitLabel(): string {
   return formatUnitLabel(st.karat, st.unit, st.currency, st.lang);
 }
 
+/** Close-to-close percentage return for a candle series (with live price from the same source). */
+export function seriesChange(candles: Candle[], livePrice?: number | null): number | null {
+  if (candles.length < 2) return null;
+  const first = candles[0].close;
+  const end = livePrice && isFinite(livePrice) && livePrice > 0 ? livePrice : candles[candles.length - 1].close;
+  if (!first || first <= 0) return null;
+  return end / first - 1;
+}
+
 export const analysis = computed(() => {
   const s = spot.value;
   const d = daily.value;
@@ -136,12 +150,31 @@ export const analysis = computed(() => {
     daily: d,
     hourly: hourly.value,
     price: s.price,
+    priceSource: sources.value.spot ?? s.source,
+    candleSource: sources.value.candles,
     fmt: (x) => formatMoney(convert(x, r, st.unit, st.karat), st.currency, false, st.lang),
     lang: st.lang,
   });
 });
 
-/** Market is closed roughly Fri 21:00 UTC -> Sun 22:00 UTC */
+/** Shared performance returns used by BOTH Home and Chart so numbers always agree. */
+export const performance = computed(() => {
+  const a = analysis.value;
+  const s = spot.value;
+  const sameFeed = !sources.value.spot || !sources.value.candles || sources.value.spot === sources.value.candles;
+  const liveP = sameFeed ? s?.price : null;
+  const d = daily.value;
+  const h = hourly.value;
+  const m = month4h.value;
+  return {
+    change1d: a?.stats.change1d ?? null,
+    change1w: h.length >= 169 ? seriesChange(h.slice(-169), liveP) : (a?.stats.change7d ?? null),
+    change1m: m.length >= 2 ? seriesChange(m, liveP) : (a?.stats.change30d ?? null),
+    change1y: d.length >= 366 ? seriesChange(d.slice(-366), liveP) : null,
+  };
+});
+
+/** Market is closed roughly Fri 21:00 UTC -> Sun 22:00 UTC (spot gold reference; PAXG trades 24/7) */
 export function marketOpen(now = new Date()): boolean {
   const d = now.getUTCDay();
   const h = now.getUTCHours();
@@ -152,54 +185,81 @@ export function marketOpen(now = new Date()): boolean {
 }
 
 function saveCache() {
-  const c: Cached = { spot: spot.value, daily: dailyRaw.value, hourly: hourlyRaw.value, rates: rates.value, basis: basis.value };
+  const c: Cached = {
+    spot: spot.value,
+    daily: dailyRaw.value,
+    hourly: hourlyRaw.value,
+    month4h: month4hRaw.value,
+    rates: rates.value,
+    source: sources.value.candles,
+    fxSource: sources.value.fx,
+  };
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(c));
   } catch {
     /* quota */
   }
-  // context for background checks in the service worker
+  // context for background checks in the service worker (includes source + candleClose to prevent source mixing)
   const d = daily.value;
-  idbSet('ctx', { prevClose: d.length > 1 ? d[d.length - 2].close : 0, rates: rates.value, time: Date.now() }).catch(() => {});
+  idbSet('ctx', {
+    prevClose: d.length > 1 ? d[d.length - 2].close : 0,
+    candleClose: d.length > 0 ? d[d.length - 1].close : 0,
+    candleSource: sources.value.candles,
+    rates: rates.value,
+    time: Date.now(),
+  }).catch(() => {});
 }
 
-function setSpot(s: Spot) {
-  if (spot.value) prevSpot.value = spot.value.price;
-  spot.value = s;
-}
+// chart ranges (fetched on demand from the active source, cached for 2 minutes)
+export type Range = '1D' | '1W' | '1M' | '3M' | '1Y' | 'ALL';
+export const RANGES: Record<Range, { interval: Interval; limit: number; labelKey: TranslationKey }> = {
+  '1D': { interval: '15m', limit: 96, labelKey: 'range.1D' },
+  '1W': { interval: '1h', limit: 169, labelKey: 'range.1W' },
+  '1M': { interval: '4h', limit: 181, labelKey: 'range.1M' },
+  '3M': { interval: '1d', limit: 92, labelKey: 'range.3M' },
+  '1Y': { interval: '1d', limit: 366, labelKey: 'range.1Y' },
+  ALL: { interval: '1d', limit: 1000, labelKey: 'range.ALL' },
+};
+const rangeCache = new Map<Range, { t: number; source?: string; candles: Candle[] }>();
 
 export async function refreshSpot() {
+  const activeSource = sources.value.candles;
+  if (!activeSource) return refreshCandles();
   try {
-    const s = await fetchSpot();
-    setSpot(s);
-    sources.value = { ...sources.value, spot: s.source };
-    status.value = { loading: false, lastOk: Date.now() };
+    const s = await fetchSpot(activeSource);
+    if (s.source !== activeSource) {
+      // Preferred source failed; switch both spot and candles together so feeds never mix.
+      return await refreshCandles(s.source);
+    }
+    batch(() => {
+      if (spot.value) prevSpot.value = spot.value.price;
+      spot.value = s;
+      sources.value = { ...sources.value, spot: s.source };
+      status.value = { loading: false, lastOk: Date.now() };
+    });
+    saveCache();
   } catch (e) {
     status.value = { ...status.value, loading: false, error: (e as Error).message };
   }
 }
 
-export async function refreshCandles() {
-  const [d, h, s] = await Promise.allSettled([fetchCandles('1d', 1000), fetchCandles('1h', 1000), fetchSpot()]);
-  if (s.status === 'fulfilled') {
-    setSpot(s.value);
-    sources.value = { ...sources.value, spot: s.value.source };
+export async function refreshCandles(preferredSource?: string) {
+  try {
+    const bundle = await fetchMarketBundle(800, 730, preferredSource ?? sources.value.candles);
+    rangeCache.clear();
+    batch(() => {
+      if (spot.value) prevSpot.value = spot.value.price;
+      spot.value = bundle.spot;
+      dailyRaw.value = bundle.daily;
+      hourlyRaw.value = bundle.hourly;
+      month4hRaw.value = bundle.month4h;
+      sources.value = { ...sources.value, spot: bundle.source, candles: bundle.source };
+      status.value = { loading: false, lastOk: Date.now() };
+    });
+    saveCache();
+  } catch (e) {
+    status.value = { ...status.value, loading: false, error: (e as Error).message };
   }
-  if (d.status === 'fulfilled') {
-    dailyRaw.value = d.value.candles;
-    sources.value = { ...sources.value, candles: d.value.source };
-  }
-  if (h.status === 'fulfilled') hourlyRaw.value = h.value.candles;
-  const ref = h.status === 'fulfilled' ? h.value.candles : d.status === 'fulfilled' ? d.value.candles : null;
-  if (ref && spot.value) {
-    const k = spot.value.price / ref[ref.length - 1].close;
-    basis.value = Math.abs(k - 1) < 0.03 ? k : 1;
-  }
-  const failed = [d, h, s].filter((x) => x.status === 'rejected') as PromiseRejectedResult[];
-  status.value = failed.length === 3
-    ? { ...status.value, loading: false, error: String(failed[0].reason?.message ?? failed[0].reason) }
-    : { loading: false, lastOk: Date.now() };
-  saveCache();
 }
 
 export async function refreshFx() {
@@ -213,27 +273,41 @@ export async function refreshFx() {
   }
 }
 
-// chart ranges (fetched on demand, cached for 2 minutes)
-export type Range = '1D' | '1W' | '1M' | '3M' | '1Y' | 'ALL';
-export const RANGES: Record<Range, { interval: Interval; limit: number; labelKey: TranslationKey }> = {
-  '1D': { interval: '15m', limit: 96, labelKey: 'range.1D' },
-  '1W': { interval: '1h', limit: 168, labelKey: 'range.1W' },
-  '1M': { interval: '4h', limit: 186, labelKey: 'range.1M' },
-  '3M': { interval: '1d', limit: 92, labelKey: 'range.3M' },
-  '1Y': { interval: '1d', limit: 366, labelKey: 'range.1Y' },
-  ALL: { interval: '1d', limit: 1000, labelKey: 'range.ALL' },
-};
-const rangeCache = new Map<Range, { t: number; candles: Candle[] }>();
-
 export async function loadRange(r: Range): Promise<Candle[]> {
-  const c = rangeCache.get(r);
-  if (c && Date.now() - c.t < 120_000) return scaleCandles(c.candles, basis.value);
+  const activeSource = sources.value.candles;
   const { interval, limit } = RANGES[r];
-  let candles: Candle[];
-  if (interval === '1d' && dailyRaw.value.length > 2) candles = dailyRaw.value.slice(-limit);
-  else candles = (await fetchCandles(interval, limit)).candles;
-  rangeCache.set(r, { t: Date.now(), candles });
-  return scaleCandles(candles, basis.value);
+
+  if (interval === '1d' && dailyRaw.value.length > 2) {
+    return dailyRaw.value.slice(-limit);
+  }
+  if (r === '1W' && hourlyRaw.value.length >= limit) {
+    return hourlyRaw.value.slice(-limit);
+  }
+  if (r === '1M' && month4hRaw.value.length >= 2) {
+    return month4hRaw.value;
+  }
+
+  const c = rangeCache.get(r);
+  if (c && c.source === activeSource && Date.now() - c.t < 120_000) return c.candles;
+
+  const fetched = await fetchCandles(interval, limit, activeSource);
+  if (activeSource && fetched.source !== activeSource) {
+    // Active source was unreachable; keep everything on the newly working source.
+    await refreshCandles(fetched.source);
+  }
+  let candles = fetched.candles;
+  // For 1D ("Today"), anchor to yesterday's daily close from the same source so Home "Today" and Chart "1D" agree.
+  if (r === '1D' && dailyRaw.value.length >= 2) {
+    const todayBar = dailyRaw.value[dailyRaw.value.length - 1];
+    const prevClose = dailyRaw.value[dailyRaw.value.length - 2].close;
+    const todayCandles = candles.filter((k) => k.time >= todayBar.time);
+    if (todayCandles.length >= 1) {
+      const anchor: Candle = { time: todayBar.time - 900, open: prevClose, high: prevClose, low: prevClose, close: prevClose };
+      candles = [anchor, ...todayCandles];
+    }
+  }
+  rangeCache.set(r, { t: Date.now(), source: sources.value.candles, candles });
+  return candles;
 }
 
 // ------------------------------------------------------------------ lifecycle

@@ -1,6 +1,6 @@
-import { analysis, daily, money, settings, spot, t, unitLabel, updateNotify, rate } from '../store.ts';
+import { analysis, daily, money, settings, sources, spot, t, unitLabel, updateNotify, rate } from '../store.ts';
 import { Card, Gauge, Icon, PatternBars, ForecastChart, ACTION_COLORS, Change } from '../components/ui.tsx';
-import { formatDay, formatHour } from '../lib/format.ts';
+import { formatDay, formatHour, formatPct } from '../lib/format.ts';
 import { WEEKDAYS_I18N, WEEKDAYS_SHORT_I18N } from '../lib/i18n.ts';
 import { convert } from '../lib/units.ts';
 import type { PriceTarget } from '../lib/types.ts';
@@ -42,8 +42,9 @@ export function Advice() {
   }
   const r = rate.value;
   const disp = (x: number) => convert(x, r, st.unit, st.karat);
+  const sameFeed = !sources.value.spot || !sources.value.candles || sources.value.spot === sources.value.candles;
   const hist = daily.value.slice(-30).map((c) => ({ time: c.time, value: disp(c.close) }));
-  if (hist.length) hist[hist.length - 1] = { ...hist[hist.length - 1], value: disp(s.price) };
+  if (hist.length && sameFeed) hist[hist.length - 1] = { ...hist[hist.length - 1], value: disp(a.stats.price) };
   const fc = a.forecast.map((f) => ({ time: f.time, value: disp(f.value), lo: disp(f.lo), hi: disp(f.hi) }));
   const low = a.forecast[a.best.forecastLowIndex];
   const wk = a.best.weekdays;
@@ -52,6 +53,7 @@ export function Advice() {
   const spread = sortedDays.length ? sortedDays[sortedDays.length - 1].avg - sortedDays[0].avg : 0;
   const weekdays = WEEKDAYS_I18N[st.lang] ?? WEEKDAYS_I18N.en;
   const weekdaysShort = WEEKDAYS_SHORT_I18N[st.lang] ?? WEEKDAYS_SHORT_I18N.en;
+  const barWidth = a.confidenceLevel === 'high' ? '100%' : a.confidenceLevel === 'medium' ? '66%' : '33%';
 
   const alertBtn = (dir: 'below' | 'above', usd: number) => (
     <button
@@ -73,8 +75,8 @@ export function Advice() {
           <div class="advice-head big" style={{ color: ACTION_COLORS[a.action] }}>{a.headline}</div>
           <p class="center">{a.summary}</p>
           <div class="conf center">
-            {t('home.signalStrength')} <b>{a.confidence}%</b>
-            <div class="conf-bar"><i style={{ width: `${a.confidence}%` }} /></div>
+            {t('home.signalStrength')} <b>{t(`conf.${a.confidenceLevel}`)}</b>
+            <div class="conf-bar"><i style={{ width: barWidth }} /></div>
           </div>
         </Card>
 
@@ -88,7 +90,7 @@ export function Advice() {
                   <div style={{ flex: 1 }}>
                     <b>{f.title}</b>
                     <p>{f.detail}</p>
-                    <div class="f-bar"><i style={{ width: `${Math.abs(f.score) * 50}%`, [f.score >= 0 ? 'left' : 'right']: '50%' }} class={f.score >= 0 ? 'pos' : 'neg'} /></div>
+                    <div class="f-bar" dir="ltr"><i style={{ width: `${Math.abs(f.score) * 50}%`, [f.score >= 0 ? 'left' : 'right']: '50%' }} class={f.score >= 0 ? 'pos' : 'neg'} /></div>
                   </div>
                 </li>
               );
@@ -104,16 +106,16 @@ export function Advice() {
           <div class="target-row buy">
             <div>
               <span class="muted small">{t('advice.goodBuy')}</span>
-              <b>{t('advice.below', { price: money(disp(a.targets.buyBelow)) })}</b>
+              <b>{a.targets.buyReached ? t('advice.targetReached') : t('advice.below', { price: money(disp(a.targets.buyBelow)) })}</b>
             </div>
-            {alertBtn('below', a.targets.buyBelow)}
+            {!a.targets.buyReached && alertBtn('below', a.targets.buyBelow)}
           </div>
           <div class="target-row sell">
             <div>
               <span class="muted small">{t('advice.goodSell')}</span>
-              <b>{t('advice.above', { price: money(disp(a.targets.sellAbove)) })}</b>
+              <b>{a.targets.sellReached ? t('advice.targetReached') : t('advice.above', { price: money(disp(a.targets.sellAbove)) })}</b>
             </div>
-            {alertBtn('above', a.targets.sellAbove)}
+            {!a.targets.sellReached && alertBtn('above', a.targets.sellAbove)}
           </div>
           <p class="muted small">
             {t('advice.floorCeiling', { support: money(disp(a.targets.support)), resistance: money(disp(a.targets.resistance)) })}
@@ -131,21 +133,29 @@ export function Advice() {
             ))}
           </div>
           <p class="small">
-            {t('advice.expectedChange')} <Change value={a.forecastChange} />. {t('advice.bandNote')}
-            {low && <> {t('advice.lowestExpected')} <b>{formatDay(low.time, st.lang)}</b>.</>}
+            {t('advice.expectedChange')}{' '}
+            {a.forecastFlat ? (
+              <span class="chg flat">• {t('advice.flat', { pct: formatPct(a.forecastChange) })}</span>
+            ) : (
+              <Change value={a.forecastChange} />
+            )}
+            . {t('advice.bandNote')}
+            {low && !a.forecastFlat && <> {t('advice.lowestExpected')} <b>{formatDay(low.time, st.lang)}</b>.</>}
           </p>
         </Card>
 
         <Card title={t('advice.bestTime')}>
-          <div class="best-grid">
+          <div class={`best-grid ${hours.length === 0 ? 'single' : ''}`}>
             <div class="best-pill">
               <span class="muted small">{t('advice.cheapestDay')}</span>
               <b>{weekdays[a.best.cheapestDay]}</b>
             </div>
-            <div class="best-pill">
-              <span class="muted small">{t('advice.cheapestHour')}</span>
-              <b>{a.best.cheapestHour != null ? formatHour(a.best.cheapestHour, st.lang) : '—'}</b>
-            </div>
+            {hours.length > 0 && (
+              <div class="best-pill">
+                <span class="muted small">{t('advice.cheapestHour')}</span>
+                <b>{a.best.cheapestHour != null ? formatHour(a.best.cheapestHour, st.lang) : '—'}</b>
+              </div>
+            )}
           </div>
           <h3>{t('advice.byWeekday')}</h3>
           <PatternBars data={wk.map((d) => d.avg)} labels={weekdaysShort} highlight={a.best.cheapestDay} />
@@ -165,7 +175,7 @@ export function Advice() {
             <span>{t('advice.sma50')}</span><b>{money(disp(a.stats.sma50))}</b>
             {a.stats.sma200 != null && <><span>{t('advice.sma200')}</span><b>{money(disp(a.stats.sma200))}</b></>}
             <span>{t('advice.volatility')}</span><b>±{(a.stats.vol * 100).toFixed(2)}%</b>
-            <span>{t('advice.usdOz')}</span><b>${s.price.toFixed(2)}</b>
+            <span>{t('advice.usdOz')}</span><b>${a.stats.price.toFixed(2)}</b>
           </div>
         </Card>
         <Disclaimer />

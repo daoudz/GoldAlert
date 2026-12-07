@@ -17,6 +17,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/test.ts",
+    "backtest": "node scripts/backtest.ts",
     "alerts:check": "node scripts/check-alerts.ts --dry-run"
   },
   "dependencies": {

@@ -10,6 +10,8 @@ import { localeFor, tr } from '../lib/i18n.ts';
 
 export interface ChartProps {
   candles: Candle[];
+  /** full daily candle series (same source), used so 20d/50d averages & Bollinger bands are exact on all views */
+  dailyCandles?: Candle[];
   /** latest live USD/oz price, applied to the last bar */
   livePrice?: number;
   /** converts USD/oz into the display value */
@@ -29,6 +31,36 @@ const t = (sec: number) => (sec + TZ) as UTCTimestamp;
 
 function css(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/**
+ * Maps a daily indicator series (computed on `daily`) onto `candles` timestamps
+ * (linearly interpolating within each UTC day on intraday views so lines are smooth and exact).
+ */
+function projectDailySeries(
+  candles: Candle[],
+  daily: Candle[],
+  values: (number | null)[],
+  conv: (usdOz: number) => number,
+): { time: UTCTimestamp; value: number }[] {
+  const pts: { time: number; val: number }[] = [];
+  for (let i = 0; i < daily.length; i++) {
+    if (values[i] != null) pts.push({ time: daily[i].time, val: values[i]! });
+  }
+  if (!pts.length) return [];
+  const out: { time: UTCTimestamp; value: number }[] = [];
+  let j = 0;
+  for (const c of candles) {
+    while (j + 1 < pts.length && pts[j + 1].time <= c.time) j++;
+    if (c.time < pts[0].time) continue;
+    let v = pts[j].val;
+    if (j + 1 < pts.length && pts[j + 1].time > pts[j].time) {
+      const frac = Math.min(1, Math.max(0, (c.time - pts[j].time) / (pts[j + 1].time - pts[j].time)));
+      v = pts[j].val + frac * (pts[j + 1].val - pts[j].val);
+    }
+    out.push({ time: t(c.time), value: conv(v) });
+  }
+  return out;
 }
 
 export function PriceChart(p: ChartProps) {
@@ -65,23 +97,37 @@ export function PriceChart(p: ChartProps) {
       series.push(s);
     }
 
+    const refDaily = p.dailyCandles && p.dailyCandles.length >= 20 ? p.dailyCandles : null;
     const closes = p.candles.map((k) => k.close);
     const lineData = (arr: (number | null)[]) =>
       arr.map((v, i) => (v == null ? null : { time: t(p.candles[i].time), value: p.conv(v) })).filter((x): x is { time: UTCTimestamp; value: number } => !!x);
 
     if (p.showAvg) {
-      c.addSeries(LineSeries, { color: '#3b82f6', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }).setData(lineData(sma(closes, 20)));
-      c.addSeries(LineSeries, { color: '#a855f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }).setData(lineData(sma(closes, 50)));
+      const s20Data = refDaily
+        ? projectDailySeries(p.candles, refDaily, sma(refDaily.map((d) => d.close), 20), p.conv)
+        : lineData(sma(closes, 20));
+      const s50Data = refDaily
+        ? projectDailySeries(p.candles, refDaily, sma(refDaily.map((d) => d.close), 50), p.conv)
+        : lineData(sma(closes, 50));
+      c.addSeries(LineSeries, { color: '#3b82f6', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }).setData(s20Data);
+      c.addSeries(LineSeries, { color: '#a855f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }).setData(s50Data);
     }
     if (p.showBands) {
-      const bb = bollinger(closes);
       const o = { color: css('--text-3'), lineWidth: 1 as const, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
-      c.addSeries(LineSeries, o).setData(lineData(bb.upper));
-      c.addSeries(LineSeries, o).setData(lineData(bb.lower));
+      if (refDaily) {
+        const bb = bollinger(refDaily.map((d) => d.close));
+        c.addSeries(LineSeries, o).setData(projectDailySeries(p.candles, refDaily, bb.upper, p.conv));
+        c.addSeries(LineSeries, o).setData(projectDailySeries(p.candles, refDaily, bb.lower, p.conv));
+      } else {
+        const bb = bollinger(closes);
+        c.addSeries(LineSeries, o).setData(lineData(bb.upper));
+        c.addSeries(LineSeries, o).setData(lineData(bb.lower));
+      }
     }
     if (p.forecast?.length && p.candles.length) {
       const lastC = p.candles[p.candles.length - 1];
-      const start = { time: t(lastC.time), value: p.conv(lastC.close) };
+      const anchorVal = p.livePrice ?? lastC.close;
+      const start = { time: t(lastC.time), value: p.conv(anchorVal) };
       const f = (sel: (x: ForecastPoint) => number) => [start, ...p.forecast!.filter((x) => x.time > lastC.time).map((x) => ({ time: t(x.time), value: p.conv(sel(x)) }))];
       c.addSeries(LineSeries, { color: gold, lineWidth: 2, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, title: tr(p.lang, 'chart.forecastSeries') }).setData(f((x) => x.value));
       const bo = { color: gold + '88', lineWidth: 1 as const, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
@@ -95,7 +141,7 @@ export function PriceChart(p: ChartProps) {
       chart.current = null;
       main.current = null;
     };
-  }, [p.candles, p.kind, p.showAvg, p.showBands, p.forecast, p.theme, p.lang, p.conv, p.intraday]);
+  }, [p.candles, p.dailyCandles, p.kind, p.showAvg, p.showBands, p.forecast, p.theme, p.lang, p.conv, p.intraday]);
 
   // live tick: update only the last bar (keeps the user's zoom / scroll)
   useEffect(() => {

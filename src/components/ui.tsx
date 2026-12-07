@@ -127,8 +127,8 @@ export function Gauge({ score, size = 220 }: { score: number; size?: number }) {
     { from: 45, to: 100, c: 'var(--green)' },
   ];
   const cx = 100;
-  const cy = 100;
-  const R = 80;
+  const cy = 112;
+  const R = 78;
   const ang = (s: number) => Math.PI - ((s + 100) / 200) * Math.PI;
   const pt = (s: number, r: number) => [cx + r * Math.cos(ang(s)), cy - r * Math.sin(ang(s))];
   const arc = (a: number, b: number) => {
@@ -138,14 +138,15 @@ export function Gauge({ score, size = 220 }: { score: number; size?: number }) {
   };
   const s = Math.max(-100, Math.min(100, score));
   const [nx, ny] = pt(s, R - 18);
+  // Outer top edge of the arc is at y = cy - R - 8 = 26; WAIT label at y = 14 sits well clear of the arc.
   return (
-    <svg class="gauge" direction="ltr" viewBox="0 0 200 118" width={size} height={size * 0.59} role="img" aria-label={t('gauge.aria', { score })}>
+    <svg class="gauge" direction="ltr" viewBox="0 0 200 132" width={size} height={Math.round(size * 0.66)} role="img" aria-label={t('gauge.aria', { score })}>
       {segs.map((g) => (
         <path d={arc(g.from + 1.5, g.to - 1.5)} stroke={g.c} stroke-width="16" fill="none" stroke-linecap="butt" />
       ))}
-      <text x="18" y="116" class="gauge-lbl">{t('gauge.sell')}</text>
+      <text x="22" y="127" class="gauge-lbl" text-anchor="middle">{t('gauge.sell')}</text>
       <text x="100" y="14" class="gauge-lbl" text-anchor="middle">{t('gauge.wait')}</text>
-      <text x="182" y="116" class="gauge-lbl" text-anchor="end">{t('gauge.buy')}</text>
+      <text x="178" y="127" class="gauge-lbl" text-anchor="middle">{t('gauge.buy')}</text>
       <line x1={cx} y1={cy} x2={nx} y2={ny} stroke="var(--text)" stroke-width="4" stroke-linecap="round" class="needle" />
       <circle cx={cx} cy={cy} r="7" fill="var(--text)" />
     </svg>

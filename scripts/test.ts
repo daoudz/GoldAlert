@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { convert, toUsdOz, OZ_GRAMS } from '../src/lib/units.ts';
-import { sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup } from '../src/lib/analysis.ts';
+import { convert, toUsdOz, OZ_GRAMS, calculateShopPrice, SHOP_VAT_RATE } from '../src/lib/units.ts';
+import { sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup, MIN_HOURLY_CANDLES } from '../src/lib/analysis.ts';
 import { evaluateAlerts } from '../src/lib/alerts.ts';
-import { isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
+import { aggregateCandles, raceSources } from '../src/lib/data.ts';
+import { DOWNTREND_BOUNCE_I18N, DOWNTREND_SELL_I18N, isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
+import type { TranslationKey } from '../src/lib/i18n.ts';
 import type { Candle, DisplayPrefs, NotifySettings } from '../src/lib/types.ts';
 
 test('unit & karat conversions round-trip accurately', () => {
@@ -137,5 +139,244 @@ test('i18n supports English, Arabic, French, and Urdu with RTL detection', () =>
       { lastAction: 'hold' },
     );
     assert.equal(alerts.messages.length, 2);
+  }
+});
+
+test('mixed-source 1-day change below threshold does NOT create a big-move alert', () => {
+  const display: DisplayPrefs = { currency: 'USD', unit: 'ounce', karat: 24 };
+  const notify: NotifySettings = { enabled: true, bigMovePct: 1, signals: true, targets: [] };
+  const now = Date.UTC(2026, 11, 6, 12, 0, 0);
+
+  // XAU spot is 3795 (+1.20% vs PAXG prevClose 3750), while real PAXG close is 3756 (+0.16% < 1% threshold)
+  const mixedWithCandle = evaluateAlerts(
+    {
+      price: 3795,
+      prevClose: 3750,
+      candleClose: 3756,
+      priceSource: 'gold-api.com',
+      candleSource: 'Kraken (PAXG)',
+      rates: { USD: 1 },
+      now,
+      action: 'hold',
+    },
+    notify,
+    display,
+    { lastAction: 'hold' },
+  );
+  assert.equal(mixedWithCandle.messages.length, 0, 'Mixed-source quote must not trigger false +1.2% move alert');
+
+  // Mixed sources without candleClose must also suppress big-move alerts
+  const mixedWithoutCandle = evaluateAlerts(
+    {
+      price: 3795,
+      prevClose: 3750,
+      priceSource: 'gold-api.com',
+      candleSource: 'Kraken (PAXG)',
+      rates: { USD: 1 },
+      now,
+      action: 'hold',
+    },
+    notify,
+    display,
+    { lastAction: 'hold' },
+  );
+  assert.equal(mixedWithoutCandle.messages.length, 0, 'Mixed-source without single-feed close must suppress move alert');
+
+  // Same-source genuine +1.33% move DOES fire
+  const sameFeedMove = evaluateAlerts(
+    {
+      price: 3800,
+      prevClose: 3750,
+      priceSource: 'Kraken (PAXG)',
+      candleSource: 'Kraken (PAXG)',
+      rates: { USD: 1 },
+      now,
+      action: 'hold',
+    },
+    notify,
+    display,
+    { lastAction: 'hold' },
+  );
+  assert.equal(sameFeedMove.messages.length, 1);
+  assert.equal(sameFeedMove.messages[0].kind, 'move');
+});
+
+test('analyze() refuses to overwrite last daily close with a price from a different feed', () => {
+  const t0 = 1_700_000_000;
+  const daily: Candle[] = Array.from({ length: 120 }, (_, i) => {
+    const c = 3700 + (i === 118 ? 50 : i === 119 ? 56.4 : (i % 5) * 2);
+    return { time: t0 + i * 86400, open: c - 2, high: c + 5, low: c - 5, close: c };
+  });
+  // prevClose = 3750, last PAXG close = 3756.4 (+0.17%), foreign feed price = 3795 (+1.20%)
+  const res = analyze({
+    daily,
+    price: 3795,
+    priceSource: 'gold-api.com',
+    candleSource: 'Kraken (PAXG)',
+  });
+  assert.ok(res);
+  assert.equal(res.stats.price, 3756.4);
+  assert.ok(Math.abs(res.stats.change1d - (3756.4 / 3750 - 1)) < 1e-9);
+});
+
+test('aggregateCandles aggregates four 3600s candles into one 4h candle and raceSources runs in parallel', async () => {
+  const base = Date.UTC(2026, 0, 1, 0, 0, 0) / 1000; // aligned on 4h boundary
+  const hourly: Candle[] = [
+    { time: base + 0 * 3600, open: 3700, high: 3710, low: 3695, close: 3705 },
+    { time: base + 1 * 3600, open: 3705, high: 3725, low: 3701, close: 3720 },
+    { time: base + 2 * 3600, open: 3720, high: 3722, low: 3688, close: 3690 },
+    { time: base + 3 * 3600, open: 3690, high: 3715, low: 3689, close: 3712 },
+    { time: base + 4 * 3600, open: 3712, high: 3730, low: 3710, close: 3728 },
+    { time: base + 5 * 3600, open: 3728, high: 3740, low: 3720, close: 3735 },
+    { time: base + 6 * 3600, open: 3735, high: 3738, low: 3715, close: 3718 },
+    { time: base + 7 * 3600, open: 3718, high: 3725, low: 3705, close: 3722 },
+  ];
+  const fourHour = aggregateCandles(hourly, 14400);
+  assert.equal(fourHour.length, 2);
+  assert.deepEqual(fourHour[0], { time: base, open: 3700, high: 3725, low: 3688, close: 3712 });
+  assert.deepEqual(fourHour[1], { time: base + 14400, open: 3712, high: 3740, low: 3705, close: 3722 });
+
+  const raced = await raceSources<number>([
+    { source: 'slow-fail', run: async () => { throw new Error('blocked'); } },
+    { source: 'fast-ok', run: async () => 3770 },
+  ]);
+  assert.equal(raced.source, 'fast-ok');
+  assert.equal(raced.value, 3770);
+});
+
+test('downtrend short bounce shows wait headline, targets stay valid, forecast flat < 1 sigma, and confidence is categorical', () => {
+  const t0 = 1_700_000_000;
+  // 220 days sliding down so SMA50 < SMA200, with a mild 5-day bounce above SMA20 while still well below SMA50
+  const bounceCandles: Candle[] = Array.from({ length: 220 }, (_, i) => {
+    let close = 4500 - i * 4 + Math.sin(i) * 8;
+    if (i >= 195 && i < 215) close -= (i - 195) * 6; // dip
+    if (i >= 215) close = 4500 - 214 * 4 - 19 * 6 + (i - 214) * 18; // short bounce above SMA20, still < SMA50
+    return { time: t0 + i * 86400, open: close - 4, high: close + 10, low: close - 10, close };
+  });
+
+  for (const lang of ['en', 'ar', 'fr', 'ur'] as const) {
+    const res = analyze({ daily: bounceCandles, price: bounceCandles[bounceCandles.length - 1].close, lang });
+    assert.ok(res);
+    assert.ok(res.stats.price > res.stats.sma20, 'price should be above SMA20');
+    assert.ok(res.stats.price < res.stats.sma50, 'price should be below SMA50');
+    assert.equal(res.action, 'hold');
+    assert.equal(res.headline, DOWNTREND_BOUNCE_I18N[lang].headline);
+    assert.ok(res.targets.sellAbove > res.stats.price, 'SELL target must never be below current price');
+    assert.ok(res.targets.buyBelow < res.stats.price, 'BUY target must never be above current price');
+    assert.ok(['low', 'medium', 'high'].includes(res.confidenceLevel));
+    if (lang === 'en') {
+      const allText = [res.headline, res.summary, ...res.factors.map((f) => `${f.title} ${f.detail}`)].join(' ');
+      assert.ok(!/more expensive than usual|prices look stretched|prices look high/i.test(allText));
+    }
+  }
+
+  // Flat market where |forecastChange| < 1 daily sigma -> forecastFlat must be true and shown as flat
+  const noisyFlat: Candle[] = Array.from({ length: 120 }, (_, i) => {
+    const close = 3750 + (i % 2 === 0 ? 35 : -35);
+    return { time: t0 + i * 86400, open: close - 5, high: close + 15, low: close - 15, close };
+  });
+  const flatRes = analyze({ daily: noisyFlat, price: noisyFlat[noisyFlat.length - 1].close });
+  assert.ok(flatRes);
+  assert.ok(Math.abs(flatRes.forecastChange) < flatRes.stats.vol);
+  assert.equal(flatRes.forecastFlat, true);
+  assert.match(flatRes.factors.find((f) => f.id === 'forecast')!.title, /flat/i);
+});
+
+test('hourly patterns use UTC and remain hidden until >= 12 weeks (2016h) of data', () => {
+  const t0 = Date.UTC(2026, 0, 1, 0, 0, 0) / 1000;
+  const daily: Candle[] = Array.from({ length: 120 }, (_, i) => {
+    const c = 3600 + i * 2;
+    return { time: t0 + i * 86400, open: c, high: c + 5, low: c - 5, close: c };
+  });
+
+  // 1000 hours (~6 weeks < 12 weeks) -> must be hidden
+  const shortHourly: Candle[] = Array.from({ length: 1000 }, (_, i) => {
+    const t = t0 + i * 3600;
+    const utcHour = new Date(t * 1000).getUTCHours();
+    const c = 3600 + (utcHour === 14 ? -20 : 0);
+    return { time: t, open: c, high: c + 2, low: c - 2, close: c };
+  });
+  const resShort = analyze({ daily, hourly: shortHourly, price: daily[daily.length - 1].close });
+  assert.ok(resShort);
+  assert.equal(resShort.best.hours.length, 0);
+  assert.equal(resShort.best.cheapestHour, null);
+
+  // 2100 hours (> 12 weeks = 2016 hours) with UTC hour 14 systematically cheapest
+  assert.equal(MIN_HOURLY_CANDLES, 2016);
+  const fullHourly: Candle[] = Array.from({ length: 2100 }, (_, i) => {
+    const t = t0 + i * 3600;
+    const utcHour = new Date(t * 1000).getUTCHours();
+    const c = 3600 + (utcHour === 14 ? -25 : 0);
+    return { time: t, open: c, high: c + 2, low: c - 2, close: c };
+  });
+  const resFull = analyze({ daily, hourly: fullHourly, price: daily[daily.length - 1].close });
+  assert.ok(resFull);
+  assert.equal(resFull.best.hours.length, 24);
+  assert.equal(resFull.best.cheapestHour, 14);
+});
+
+test('shop-price calculator applies making charge / premium and 15% VAT accurately', () => {
+  assert.equal(SHOP_VAT_RATE, 0.15);
+  const usdOz = 3770;
+  // 10g of 21K in SAR (3.75) + 25 SAR/g making charge + 15% VAT
+  const unitPrice = convert(usdOz, 3.75, 'gram', 21);
+  const b1 = calculateShopPrice({
+    usdPerOz: usdOz,
+    rate: 3.75,
+    weight: 10,
+    unit: 'gram',
+    karat: 21,
+    making: 25,
+    makingMode: 'per-unit',
+    includeVat: true,
+  });
+  assert.ok(Math.abs(b1.metalValue - unitPrice * 10) < 1e-6);
+  assert.ok(Math.abs(b1.makingTotal - 250) < 1e-6);
+  assert.ok(Math.abs(b1.vatAmount - (unitPrice * 10 + 250) * 0.15) < 1e-6);
+  assert.ok(Math.abs(b1.total - (unitPrice * 10 + 250) * 1.15) < 1e-6);
+
+  // Percentage premium mode (8%) without VAT
+  const b2 = calculateShopPrice({
+    usdPerOz: usdOz,
+    rate: 1,
+    weight: 1,
+    unit: 'ounce',
+    karat: 24,
+    making: 8,
+    makingMode: 'percent',
+    includeVat: false,
+  });
+  assert.ok(Math.abs(b2.metalValue - 3770) < 1e-6);
+  assert.ok(Math.abs(b2.makingTotal - 3770 * 0.08) < 1e-6);
+  assert.equal(b2.vatAmount, 0);
+  assert.ok(Math.abs(b2.total - 3770 * 1.08) < 1e-6);
+
+  // Edge cases: zero/negative/NaN inputs clamp safely to 0
+  const bZero = calculateShopPrice({ usdPerOz: usdOz, rate: 3.75, weight: -5, unit: 'gram', karat: 24, making: NaN });
+  assert.equal(bZero.total, 0);
+});
+
+test('all new i18n keys and downtrend strings are translated in en, ar, fr, and ur', () => {
+  const keys: TranslationKey[] = [
+    'conf.low',
+    'conf.medium',
+    'conf.high',
+    'home.calc.making',
+    'home.calc.vatToggle',
+    'home.calc.vatLine',
+    'home.calc.shopTotal',
+    'advice.targetReached',
+    'advice.flat',
+    'settings.dataNote',
+    'nav.alerts',
+  ];
+  for (const lang of ['en', 'ar', 'fr', 'ur'] as const) {
+    for (const key of keys) {
+      const val = tr(lang, key, { source: 'Kraken (PAXG)', pct: '+0.20%', currency: 'SAR', unit: 'g' });
+      assert.ok(val.length > 0 && val !== key, `Missing translation for ${lang}:${key}`);
+    }
+    assert.ok(DOWNTREND_BOUNCE_I18N[lang].headline.length > 0);
+    assert.ok(DOWNTREND_SELL_I18N[lang].sell.headline.length > 0);
+    assert.ok(DOWNTREND_SELL_I18N[lang]['strong-sell'].headline.length > 0);
   }
 });

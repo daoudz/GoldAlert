@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { analysis, daily, loadRange, money, RANGES, settings, spot, t, toDisplay, unitLabel, rate } from '../store.ts';
+import {
+  analysis, daily, hourly, loadRange, money, month4h, RANGES, rate, seriesChange, settings, sources, spot, t, toDisplay, unitLabel,
+} from '../store.ts';
 import type { Range } from '../store.ts';
 import { Card, Change, Segmented, Toggle } from '../components/ui.tsx';
 import { PriceChart } from '../components/PriceChart.tsx';
@@ -16,6 +18,9 @@ export function ChartPage() {
   const st = settings.value;
   const a = analysis.value;
   const s = spot.value;
+  const src = sources.value;
+  const sameFeed = !src.spot || !src.candles || src.spot === src.candles;
+  const livePrice = sameFeed ? s?.price : undefined;
 
   useEffect(() => {
     let alive = true;
@@ -26,27 +31,38 @@ export function ChartPage() {
     return () => {
       alive = false;
     };
-  }, [range]);
+  }, [range, src.candles, daily.value.length, hourly.value.length, month4h.value.length]);
 
-  // keep the last candle in sync with the live price
+  // keep the last candle in sync with the same-source live price
   const live = useMemo(() => {
-    if (!candles.length || !s) return candles;
+    if (!candles.length || !livePrice) return candles;
     const c = [...candles];
     const l = { ...c[c.length - 1] };
-    l.close = s.price;
-    l.high = Math.max(l.high, s.price);
-    l.low = Math.min(l.low, s.price);
+    l.close = livePrice;
+    l.high = Math.max(l.high, livePrice);
+    l.low = Math.min(l.low, livePrice);
     c[c.length - 1] = l;
     return c;
-  }, [candles, s?.price]);
+  }, [candles, livePrice]);
+
+  const liveDaily = useMemo(() => {
+    const d = daily.value;
+    if (!d.length || !livePrice) return d;
+    const c = [...d];
+    const l = { ...c[c.length - 1] };
+    l.close = livePrice;
+    l.high = Math.max(l.high, livePrice);
+    l.low = Math.min(l.low, livePrice);
+    c[c.length - 1] = l;
+    return c;
+  }, [daily.value, livePrice]);
 
   const r = rate.value;
   // only recompute the forecast overlay when the underlying daily data changes (not on every tick)
   const forecast = useMemo(() => a?.forecast, [daily.value, !!a]);
   const conv = useMemo(() => (x: number) => toDisplay(x), [st.currency, st.unit, st.karat, r]);
   const fmt = useMemo(() => (x: number) => money(x), [st.currency, st.lang]);
-  const first = live[0]?.open;
-  const lastV = live[live.length - 1]?.close;
+  const pctChange = range === '1Y' && live.length < 366 ? null : seriesChange(live, livePrice);
   const intraday = RANGES[range].interval !== '1d';
   const forecastAllowed = range !== '1D' && range !== '1W';
 
@@ -58,7 +74,7 @@ export function ChartPage() {
             <div class="muted small">{unitLabel()}</div>
             <div class="chart-price">{s ? money(toDisplay(s.price)) : '—'}</div>
             <div class="small">
-              <Change value={first && lastV ? lastV / first - 1 : null} /> <span class="muted">{t(RANGES[range].labelKey)}</span>
+              <Change value={pctChange} /> <span class="muted">{t(RANGES[range].labelKey)}</span>
             </div>
           </div>
           <Segmented<'area' | 'candles'> small value={kind} options={[{ value: 'area', label: t('chart.line') }, { value: 'candles', label: t('chart.candles') }]} onChange={setKind} />
@@ -69,7 +85,8 @@ export function ChartPage() {
         ) : live.length ? (
           <PriceChart
             candles={candles}
-            livePrice={s?.price}
+            dailyCandles={liveDaily}
+            livePrice={livePrice}
             conv={conv}
             format={fmt}
             kind={kind}

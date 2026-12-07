@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { analysis, hourly, money, prevSpot, settings, spot, status, t, toDisplay, unitLabel, updateSettings, marketOpen, sources } from '../store.ts';
-import { Card, Change, Gauge, Segmented, Sparkline, ACTION_COLORS } from '../components/ui.tsx';
-import { KARATS, UNITS } from '../lib/units.ts';
+import {
+  analysis, hourly, money, performance, prevSpot, rate, settings, spot, status, t, toDisplay, unitLabel, updateSettings, marketOpen, sources,
+} from '../store.ts';
+import { Card, Change, Gauge, Segmented, Sparkline, Toggle, ACTION_COLORS } from '../components/ui.tsx';
+import { calculateShopPrice, KARATS, UNITS } from '../lib/units.ts';
+import type { MakingMode } from '../lib/units.ts';
 import { KARAT_NOTES, UNIT_TEXT } from '../lib/i18n.ts';
 import type { Karat, Unit } from '../lib/types.ts';
 import { timeAgo } from '../lib/format.ts';
@@ -27,8 +30,9 @@ function HeroPrice() {
     return () => clearTimeout(id);
   }, [s?.time]);
 
+  const sameFeed = !sources.value.spot || !sources.value.candles || sources.value.spot === sources.value.candles;
   const h = hourly.value.slice(-24).map((c) => c.close);
-  if (s && h.length) h[h.length - 1] = s.price;
+  if (s && sameFeed && h.length) h[h.length - 1] = s.price;
   const open = marketOpen();
   return (
     <section class="card hero">
@@ -67,6 +71,7 @@ function HeroPrice() {
 
 function AdviceCard() {
   const a = analysis.value;
+  const barWidth = a ? (a.confidenceLevel === 'high' ? '100%' : a.confidenceLevel === 'medium' ? '66%' : '33%') : '0%';
   return (
     <Card title={t('home.whatToDo')} right={<a href="#/advice" class="link">{t('home.details')}</a>}>
       {a ? (
@@ -76,8 +81,8 @@ function AdviceCard() {
             <div class="advice-head" style={{ color: ACTION_COLORS[a.action] }}>{a.headline}</div>
             <p>{a.summary}</p>
             <div class="conf">
-              {t('home.signalStrength')} <b>{a.confidence}%</b>
-              <div class="conf-bar"><i style={{ width: `${a.confidence}%` }} /></div>
+              {t('home.signalStrength')} <b>{t(`conf.${a.confidenceLevel}`)}</b>
+              <div class="conf-bar"><i style={{ width: barWidth }} /></div>
             </div>
           </div>
         </a>
@@ -119,11 +124,12 @@ function KaratTable() {
 
 function Performance() {
   const a = analysis.value;
+  const perf = performance.value;
   const items: [string, number | null | undefined][] = [
-    [t('home.perf.today'), a?.stats.change1d],
-    [t('home.perf.1w'), a?.stats.change7d],
-    [t('home.perf.1m'), a?.stats.change30d],
-    [t('home.perf.1y'), a?.stats.change1y],
+    [t('home.perf.today'), perf.change1d],
+    [t('home.perf.1w'), perf.change1w],
+    [t('home.perf.1m'), perf.change1m],
+    [t('home.perf.1y'), perf.change1y],
   ];
   return (
     <Card title={t('home.performance')}>
@@ -146,17 +152,39 @@ function Performance() {
 }
 
 function Calculator() {
-  const [weight, setWeight] = useState(10);
+  const [weightRaw, setWeightRaw] = useState('10');
   const [k, setK] = useState<Karat>(21);
   const [u, setU] = useState<Unit>('gram');
+  const [makingRaw, setMakingRaw] = useState('0');
+  const [makingMode, setMakingMode] = useState<MakingMode>('per-unit');
+  const [includeVat, setIncludeVat] = useState(true);
   const s = spot.value;
   const st = settings.value;
   const ut = UNIT_TEXT[st.lang] ?? UNIT_TEXT.en;
-  const value = s ? toDisplay(s.price, k, u) * (weight || 0) : 0;
+  const weight = parseFloat(weightRaw);
+  const making = parseFloat(makingRaw);
+  const breakdown = calculateShopPrice({
+    usdPerOz: s ? s.price : 0,
+    rate: rate.value,
+    weight: isFinite(weight) ? weight : 0,
+    unit: u,
+    karat: k,
+    making: isFinite(making) ? making : 0,
+    makingMode,
+    includeVat,
+  });
   return (
     <Card title={t('home.calc.title')}>
       <div class="calc">
-        <input type="number" inputMode="decimal" min="0" value={weight} onInput={(e) => setWeight(parseFloat((e.target as HTMLInputElement).value))} aria-label={t('home.calc.weight')} />
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          value={weightRaw}
+          onInput={(e) => setWeightRaw((e.target as HTMLInputElement).value)}
+          aria-label={t('home.calc.weight')}
+        />
         <select value={u} onChange={(e) => setU((e.target as HTMLSelectElement).value as Unit)} aria-label={t('home.calc.unit')}>
           {(Object.keys(UNITS) as Unit[]).map((x) => <option value={x}>{ut[x].label}</option>)}
         </select>
@@ -164,9 +192,46 @@ function Calculator() {
           {KARATS.map((x) => <option value={x.k}>{x.k}K</option>)}
         </select>
       </div>
+      <div class="calc-making">
+        <label class="muted small" for="calc-making-input">{t('home.calc.making')}</label>
+        <div class="calc-making-row">
+          <input
+            id="calc-making-input"
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="any"
+            placeholder="0"
+            value={makingRaw}
+            onInput={(e) => setMakingRaw((e.target as HTMLInputElement).value)}
+            aria-label={t('home.calc.making')}
+          />
+          <select value={makingMode} onChange={(e) => setMakingMode((e.target as HTMLSelectElement).value as MakingMode)} aria-label={t('home.calc.making')}>
+            <option value="per-unit">{t('home.calc.makingPerUnit', { currency: st.currency, unit: ut[u].short })}</option>
+            <option value="percent">{t('home.calc.makingPct')}</option>
+          </select>
+        </div>
+      </div>
+      <Toggle label={t('home.calc.vatToggle')} checked={includeVat} onChange={setIncludeVat} />
+      <div class="calc-breakdown">
+        <div class="calc-line">
+          <span class="muted">{t('home.calc.marketValue')}</span>
+          <span>{money(breakdown.metalValue)}</span>
+        </div>
+        <div class="calc-line">
+          <span class="muted">{t('home.calc.makingLine')}</span>
+          <span>+{money(breakdown.makingTotal)}</span>
+        </div>
+        {includeVat && (
+          <div class="calc-line">
+            <span class="muted">{t('home.calc.vatLine')}</span>
+            <span>+{money(breakdown.vatAmount)}</span>
+          </div>
+        )}
+      </div>
       <div class="calc-result">
-        <span class="muted">{t('home.calc.marketValue')}</span>
-        <b>{money(value)}</b>
+        <span class="muted">{t('home.calc.shopTotal')}</span>
+        <b>{money(breakdown.total)}</b>
       </div>
       <p class="muted small">{t('home.calc.note')}</p>
     </Card>

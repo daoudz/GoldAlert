@@ -85,7 +85,7 @@ export function SettingsPage() {
             <span>{t('settings.lastUpdate')}</span><b>{status.value.lastOk ? timeAgo(status.value.lastOk, Date.now(), st.lang) : '—'}</b>
           </div>
           {status.value.error && <p class="small warn">⚠ {status.value.error}</p>}
-          <p class="muted small">{t('settings.dataNote')}</p>
+          <p class="muted small">{t('settings.dataNote', { source: sources.value.candles ?? sources.value.spot ?? 'PAXG' })}</p>
         </Card>
         <Card title={t('settings.aboutTitle')}>
           <p class="small">{t('settings.aboutDesc')}</p>

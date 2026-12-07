@@ -576,6 +576,9 @@ main {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+.best-grid.single {
+  grid-template-columns: 1fr;
+}
 .best-pill {
   display: flex;
   flex-direction: column;
@@ -727,11 +730,38 @@ main {
   grid-template-columns: 1fr 1fr 0.7fr;
   gap: 8px;
 }
+.calc-making {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.calc-making-row {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 8px;
+}
+.calc-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.calc-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
 .calc-result {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 12px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--gold) 10%, var(--card-2));

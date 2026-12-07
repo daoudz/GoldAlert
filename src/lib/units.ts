@@ -66,3 +66,43 @@ export const FALLBACK_RATES: Record<string, number> = {
   USD: 1, SAR: 3.75, AED: 3.6725, QAR: 3.64, BHD: 0.376, OMR: 0.3845, JOD: 0.709, KWD: 0.307,
   EUR: 0.9, GBP: 0.76,
 };
+
+export const SHOP_VAT_RATE = 0.15;
+export type MakingMode = 'per-unit' | 'percent';
+
+export interface ShopPriceBreakdown {
+  metalValue: number;
+  makingTotal: number;
+  subtotal: number;
+  vatAmount: number;
+  total: number;
+}
+
+/** Calculates retail shop price from spot value + making charge/premium + 15% VAT. */
+export function calculateShopPrice(opts: {
+  usdPerOz: number;
+  rate: number;
+  weight: number;
+  unit: Unit;
+  karat: Karat;
+  making?: number;
+  makingMode?: MakingMode;
+  includeVat?: boolean;
+  vatRate?: number;
+}): ShopPriceBreakdown {
+  const w = isFinite(opts.weight) && opts.weight > 0 ? opts.weight : 0;
+  const m = isFinite(opts.making ?? 0) && (opts.making ?? 0) > 0 ? (opts.making as number) : 0;
+  const unitPrice = convert(opts.usdPerOz, opts.rate, opts.unit, opts.karat);
+  const metalValue = unitPrice * w;
+  const makingTotal = opts.makingMode === 'percent' ? metalValue * (m / 100) : m * w;
+  const subtotal = metalValue + makingTotal;
+  const vatRate = opts.includeVat === false ? 0 : (opts.vatRate ?? SHOP_VAT_RATE);
+  const vatAmount = subtotal * vatRate;
+  return {
+    metalValue,
+    makingTotal,
+    subtotal,
+    vatAmount,
+    total: subtotal + vatAmount,
+  };
+}

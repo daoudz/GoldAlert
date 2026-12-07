@@ -2,8 +2,8 @@ name: Gold price push alerts
 
 # Checks the gold price every 30 minutes and sends phone notifications through ntfy.sh.
 # Setup: add the repository secret NTFY_TOPIC (Settings → Secrets and variables → Actions).
-# Optional repository variables: ALERT_CURRENCY, ALERT_UNIT, ALERT_KARAT, BIG_MOVE_PCT,
-# ALERT_BELOW, ALERT_ABOVE, DAILY_SUMMARY_HOUR_UTC, SIGNALS.
+# Optional repository variables: ALERT_CURRENCY, ALERT_UNIT, ALERT_KARAT, ALERT_LANG, BIG_MOVE_PCT,
+# ALERT_BELOW, ALERT_ABOVE, DAILY_SUMMARY_HOUR_UTC ("off" to disable), SIGNALS.
 
 on:
   schedule:
@@ -30,6 +30,9 @@ jobs:
 
       # remembers what was already notified (so you are not spammed)
       - uses: actions/cache/restore@v4
+        if: env.HAS_TOPIC == 'true'
+        env:
+          HAS_TOPIC: ${{ secrets.NTFY_TOPIC != '' }}
         with:
           path: .alert-state
           key: alert-state-${{ github.run_id }}
@@ -51,7 +54,7 @@ jobs:
           APP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && hashFiles('.alert-state/state.json') != ''
         with:
           path: .alert-state
           key: alert-state-${{ github.run_id }}

@@ -2,14 +2,14 @@ import { signal, effect } from '@preact/signals';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import { evaluateAlerts } from './lib/alerts.ts';
 import type { AlertMessage, AlertState } from './lib/alerts.ts';
-import { analysis, daily, rates, settings, spot, t } from './store.ts';
+import { analysis, daily, rates, settings, sources, spot, t } from './store.ts';
 
 export interface HistoryItem extends AlertMessage {
   time: number;
 }
 
 export const permission = signal<NotificationPermission | 'unsupported'>(
-  'Notification' in window ? Notification.permission : 'unsupported',
+  typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
 );
 export const history = signal<HistoryItem[]>([]);
 export const alertState = signal<AlertState>({});
@@ -25,11 +25,28 @@ export function isStandalone(): boolean {
 }
 
 export async function requestPermission(): Promise<boolean> {
-  if (!('Notification' in window)) return false;
-  const p = await Notification.requestPermission();
-  permission.value = p;
-  if (p === 'granted') registerPeriodicSync();
-  return p === 'granted';
+  if (!('Notification' in window)) {
+    permission.value = 'unsupported';
+    return false;
+  }
+  try {
+    const p: NotificationPermission = await new Promise((resolve, reject) => {
+      try {
+        const res = Notification.requestPermission((cbPerm) => resolve(cbPerm));
+        if (res && typeof (res as Promise<NotificationPermission>).then === 'function') {
+          (res as Promise<NotificationPermission>).then(resolve, reject);
+        }
+      } catch (err) {
+        reject(err);
+      }
+    });
+    permission.value = p;
+    if (p === 'granted') registerPeriodicSync();
+    return p === 'granted';
+  } catch {
+    permission.value = Notification.permission;
+    return permission.value === 'granted';
+  }
 }
 
 export async function showNotification(title: string, body: string, tag = 'goldalert') {
@@ -37,7 +54,7 @@ export async function showNotification(title: string, body: string, tag = 'golda
   const opts: NotificationOptions = { body, tag, icon: ICON, badge: ICON, data: { url: location.href.split('#')[0] } };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) return await reg.showNotification(title, opts);
+    if (reg?.active) return await reg.showNotification(title, opts);
   } catch {
     /* fall through */
   }
@@ -73,7 +90,10 @@ export async function rearmTarget(id: string) {
 
 export async function testNotification() {
   const s = spot.value;
-  await showNotification(t('alerts.testNotifTitle'), s ? t('alerts.testNotifBody') : t('alerts.testNotifTitle'), 'test');
+  const title = t('alerts.testNotifTitle');
+  const body = s ? t('alerts.testNotifBody') : title;
+  await showNotification(title, body, 'test');
+  pushToast({ kind: 'summary', tag: 'test', priority: 3, title, body, time: Date.now() });
 }
 
 async function registerPeriodicSync() {
@@ -109,6 +129,17 @@ export async function startAlerts() {
   history.value = (await idbGet<HistoryItem[]>('history')) ?? [];
   if (permission.value === 'granted') registerPeriodicSync();
 
+  try {
+    const permStatus = await navigator.permissions?.query({ name: 'notifications' });
+    if (permStatus) {
+      permStatus.onchange = () => {
+        if ('Notification' in window) permission.value = Notification.permission;
+      };
+    }
+  } catch {
+    /* permissions API optional */
+  }
+
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible') {
       alertState.value = (await idbGet<AlertState>('alertState')) ?? alertState.value;
@@ -123,12 +154,24 @@ export async function startAlerts() {
     const d = daily.value;
     const st = settings.value;
     const r = rates.value;
+    const src = sources.value;
     if (!s || d.length < 2 || checking) return;
     checking = true;
     queueMicrotask(async () => {
       try {
         const res = evaluateAlerts(
-          { price: s.price, prevClose: d[d.length - 2].close, rates: r, now: Date.now(), action: a?.action, summary: a?.summary },
+          {
+            price: s.price,
+            prevClose: d[d.length - 2].close,
+            candleClose: d[d.length - 1].close,
+            priceSource: src.spot ?? s.source,
+            candleSource: src.candles,
+            rates: r,
+            now: Date.now(),
+            action: a?.action,
+            headline: a?.headline,
+            summary: a?.summary,
+          },
           st.notify,
           st,
           alertState.value,
