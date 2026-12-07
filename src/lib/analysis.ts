@@ -305,18 +305,26 @@ export interface TodayRef {
  */
 export function resolveTodayRef(daily: Candle[], now?: number): TodayRef | null {
   if (!daily.length) return null;
-  const lastBar = daily[daily.length - 1];
+  const targetDayStart = now != null && isFinite(now) ? utcDayStart(now) : null;
+  // Drop any phantom future daily candles (e.g. from inclusive end-date API queries).
+  let endIdx = daily.length - 1;
+  if (targetDayStart != null) {
+    while (endIdx > 0 && Math.floor(daily[endIdx].time / DAY_SEC) * DAY_SEC > targetDayStart) {
+      endIdx--;
+    }
+  }
+  const lastBar = daily[endIdx];
   const lastDayStart = Math.floor(lastBar.time / DAY_SEC) * DAY_SEC;
-  const targetDayStart = now != null && isFinite(now) ? utcDayStart(now) : lastDayStart;
-  if (targetDayStart > lastDayStart) {
+  const effectiveTarget = targetDayStart ?? lastDayStart;
+  if (effectiveTarget > lastDayStart) {
     return {
-      dayStart: targetDayStart,
+      dayStart: effectiveTarget,
       hasTodayCandle: false,
       prevClose: lastBar.close,
       candleClose: lastBar.close,
     };
   }
-  const prevBar = daily.length >= 2 ? daily[daily.length - 2] : null;
+  const prevBar = endIdx >= 1 ? daily[endIdx - 1] : null;
   const prevDayStart = prevBar ? Math.floor(prevBar.time / DAY_SEC) * DAY_SEC : null;
   const isConsecutivePrevDay = prevDayStart != null && lastDayStart - prevDayStart === DAY_SEC;
   return {
@@ -394,29 +402,33 @@ export function analyze({
   fmt = (x) => `$${x.toFixed(2)}/oz`,
   lang = 'en',
 }: AnalyzeInput): Analysis | null {
-  if (daily.length < 60) return null;
-  const ref = resolveTodayRef(daily, now)!;
+  const baseDaily =
+    now != null && isFinite(now)
+      ? daily.filter((c) => Math.floor(c.time / DAY_SEC) * DAY_SEC <= utcDayStart(now))
+      : daily;
+  if (baseDaily.length < 60) return null;
+  const ref = resolveTodayRef(baseDaily, now)!;
   // Never overwrite the last daily close with a quote from a different feed.
   const sameFeed = !priceSource || !candleSource || priceSource === candleSource;
   const hasLivePrice = sameFeed && isFinite(price) && price > 0;
 
-  let effectiveDaily = daily;
+  let effectiveDaily = baseDaily;
   let effectivePrice: number;
   let prevClose = ref.prevClose;
   if (ref.hasTodayCandle) {
-    effectivePrice = hasLivePrice ? price : daily[daily.length - 1].close;
+    effectivePrice = hasLivePrice ? price : baseDaily[baseDaily.length - 1].close;
   } else if (hasLivePrice) {
     effectivePrice = price;
     const todayHourly = hourly.filter((c) => c.time >= ref.dayStart);
-    const lastDayStart = Math.floor(daily[daily.length - 1].time / DAY_SEC) * DAY_SEC;
+    const lastDayStart = Math.floor(baseDaily[baseDaily.length - 1].time / DAY_SEC) * DAY_SEC;
     const isStaleDaily = ref.dayStart - lastDayStart > DAY_SEC;
     const open = todayHourly.length ? todayHourly[0].open : ref.prevClose;
     if (isStaleDaily && todayHourly.length) prevClose = open;
     const high = Math.max(open, effectivePrice, ...todayHourly.map((c) => c.high));
     const low = Math.min(open, effectivePrice, ...todayHourly.map((c) => c.low));
-    effectiveDaily = [...daily, { time: ref.dayStart, open, high, low, close: effectivePrice }];
+    effectiveDaily = [...baseDaily, { time: ref.dayStart, open, high, low, close: effectivePrice }];
   } else {
-    effectivePrice = daily[daily.length - 1].close;
+    effectivePrice = baseDaily[baseDaily.length - 1].close;
   }
 
   const closes = effectiveDaily.map((c) => c.close);

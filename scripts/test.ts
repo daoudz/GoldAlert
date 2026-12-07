@@ -516,3 +516,65 @@ test('today change uses previous daily close (or current UTC day open) vs live p
   const chartStaleWith15m = buildTodayCandles(intradayWithNewDay, dailyUpToDec5, livePrice, nowDec7);
   assert.equal(chartStaleWith15m[0].close, 3750);
 });
+
+test('Coinbase PAXG actual API response shape (last candle = today UTC) computes real Today change and strips phantom future bar', () => {
+  // Exact Coinbase Exchange /products/PAXG-USD/candles?granularity=86400 tuple shape: [time, low, high, open, close, volume]
+  // Captured 2026-12-07T06:40:16Z where spot === today's live candle close (3740.81) and yesterday's close is 3782.80.
+  const dec7 = Date.UTC(2026, 11, 7) / 1000;
+  const nowDec7 = Date.UTC(2026, 11, 7, 6, 40, 16);
+  const rawCoinbaseTail: [number, number, number, number, number, number][] = [
+    [dec7, 3722.6, 3791.68, 3781.67, 3740.81, 120.5], // today UTC (2026-12-07)
+    [dec7 - 86400, 3747.44, 3786.9, 3749.4, 3782.8, 210.1], // yesterday UTC (2026-12-06)
+    [dec7 - 2 * 86400, 3740.0, 3760.0, 3750.33, 3749.41, 180.0], // 2026-12-05
+  ];
+
+  // Build 80 daily candles ending with the exact Coinbase rows (parsed & sorted ascending like coinbaseCandles)
+  const history: Candle[] = Array.from({ length: 77 }, (_, i) => {
+    const t = dec7 - (79 - i) * 86400;
+    const p = 3650 + i * 1.2;
+    return { time: t, open: p - 3, high: p + 8, low: p - 8, close: p };
+  });
+  const parsedTail: Candle[] = rawCoinbaseTail
+    .map((k) => ({ time: k[0], low: k[1], high: k[2], open: k[3], close: k[4] }))
+    .sort((a, b) => a.time - b.time);
+  const daily = [...history, ...parsedTail];
+
+  const liveSpot = 3740.81;
+  const expectedChange = liveSpot / 3782.8 - 1; // -1.1100%
+
+  const res = analyze({
+    daily,
+    price: liveSpot,
+    now: nowDec7,
+    priceSource: 'Coinbase (PAXG)',
+    candleSource: 'Coinbase (PAXG)',
+  });
+  assert.ok(res);
+  assert.equal(res.stats.price, 3740.81);
+  assert.equal(res.stats.prevClose, 3782.8);
+  assert.ok(Math.abs(res.stats.change1d - expectedChange) < 1e-9, `Expected ${expectedChange}, got ${res.stats.change1d}`);
+  assert.notEqual(res.stats.change1d, 0);
+
+  // Regression guard: if an upstream API ever appends a phantom tomorrow candle (dec7 + 86400),
+  // analyze() and resolveTodayRef() must ignore it instead of comparing liveSpot against today's close (0.00%).
+  const withPhantomTomorrow: Candle[] = [
+    ...daily,
+    { time: dec7 + 86400, low: 3749.4, high: 3749.4, open: 3749.4, close: 3749.4 },
+  ];
+  const refPhantom = resolveTodayRef(withPhantomTomorrow, nowDec7);
+  assert.ok(refPhantom);
+  assert.equal(refPhantom.dayStart, dec7);
+  assert.equal(refPhantom.prevClose, 3782.8);
+
+  const resPhantom = analyze({
+    daily: withPhantomTomorrow,
+    price: liveSpot,
+    now: nowDec7,
+    priceSource: 'Coinbase (PAXG)',
+    candleSource: 'Coinbase (PAXG)',
+  });
+  assert.ok(resPhantom);
+  assert.equal(resPhantom.stats.price, 3740.81);
+  assert.equal(resPhantom.stats.prevClose, 3782.8);
+  assert.ok(Math.abs(resPhantom.stats.change1d - expectedChange) < 1e-9);
+});

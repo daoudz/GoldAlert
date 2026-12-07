@@ -185,17 +185,19 @@ async function coinbaseCandles(interval: Interval, limit: number, signal: AbortS
   const g = is4h ? 3600 : INTERVAL_SEC[interval];
   const rawNeeded = is4h ? limit * 4 + 4 : Math.min(limit, 900);
 
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nowBucket = Math.floor(nowSec / g) * g;
+
   let rawRows: number[][];
   if (rawNeeded <= 300) {
     rawRows = await getJson(`https://api.exchange.coinbase.com/products/PAXG-USD/candles?granularity=${g}`, signal);
   } else {
     const pageSize = 290;
     const pages = Math.min(5, Math.ceil(rawNeeded / pageSize));
-    const nowBucket = Math.floor(Date.now() / 1000 / g) * g;
     const responses = await Promise.all(
       Array.from({ length: pages }, (_, i) => {
-        const endSec = nowBucket - i * pageSize * g + g;
-        const startSec = endSec - pageSize * g;
+        const endSec = i === 0 ? nowSec : nowBucket - i * pageSize * g;
+        const startSec = nowBucket - (i + 1) * pageSize * g;
         const startIso = new Date(startSec * 1000).toISOString();
         const endIso = new Date(endSec * 1000).toISOString();
         return getJson(
@@ -208,7 +210,9 @@ async function coinbaseCandles(interval: Interval, limit: number, signal: AbortS
   }
 
   const parsed = validCandles(
-    rawRows.map((k) => ({ time: Number(k[0]), low: +k[1], high: +k[2], open: +k[3], close: +k[4] })),
+    rawRows
+      .map((k) => ({ time: Number(k[0]), low: +k[1], high: +k[2], open: +k[3], close: +k[4] }))
+      .filter((k) => k.time <= nowBucket),
   );
 
   if (interval === '1d' && limit >= 200 && parsed.length < 300) {
