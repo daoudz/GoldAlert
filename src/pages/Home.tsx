@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
-  analysis, hourly, money, performance, prevSpot, rate, settings, spot, status, t, toDisplay, unitLabel, updateSettings, marketOpen, sources,
+  analysis, hourly, money, performance, prevSpot, rate, rates, settings, spot, status, t, toDisplay, unitLabel, updateSettings, marketOpen, sources,
 } from '../store.ts';
-import { Card, Change, Gauge, Segmented, Sparkline, Toggle, ACTION_COLORS } from '../components/ui.tsx';
-import { calculateShopPrice, KARATS, UNITS } from '../lib/units.ts';
+import { Card, Change, Gauge, Icon, Segmented, Sparkline, Toggle, ACTION_COLORS } from '../components/ui.tsx';
+import { calculateShopPrice, FALLBACK_RATES, KARATS, UNITS } from '../lib/units.ts';
 import type { MakingMode } from '../lib/units.ts';
 import { KARAT_NOTES, UNIT_TEXT } from '../lib/i18n.ts';
 import type { Karat, Unit } from '../lib/types.ts';
-import { timeAgo } from '../lib/format.ts';
+import { formatMoney, timeAgo } from '../lib/format.ts';
+import { NISAB_GRAMS, sarPerGram24kFromSpot } from '../lib/zakat.ts';
 
 function useTick(ms: number) {
   const [, set] = useState(0);
@@ -238,12 +239,35 @@ function Calculator() {
   );
 }
 
+function ZakatCard() {
+  const s = spot.value;
+  const st = settings.value;
+  const sarRate = rates.value.SAR ?? FALLBACK_RATES.SAR;
+  const sarPerGram = s ? sarPerGram24kFromSpot(s.price, sarRate) : 0;
+  const hasLivePrice = Boolean(s && sarPerGram > 0);
+  const nisabSar = hasLivePrice ? formatMoney(NISAB_GRAMS * sarPerGram, 'SAR', false, st.lang) : '—';
+  return (
+    <Card title={t('home.zakat.title')} right={<a href="#/zakat" class="link">{t('home.details')}</a>}>
+      <p class="muted small zakat-home-desc">{t('home.zakat.desc')}</p>
+      <div class="kv zakat-home-kv">
+        <span>{t('home.zakat.nisabLabel')}</span>
+        <b>{nisabSar}</b>
+      </div>
+      <a href="#/zakat" class="btn btn-ghost zakat-home-cta">
+        <Icon name="zakat" size={18} />
+        <span>{t('home.zakat.cta')}</span>
+      </a>
+    </Card>
+  );
+}
+
 export function Home() {
   return (
     <div class="grid">
       <div class="col">
         <HeroPrice />
         <AdviceCard />
+        <ZakatCard />
       </div>
       <div class="col">
         <KaratTable />

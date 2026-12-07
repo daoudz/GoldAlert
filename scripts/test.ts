@@ -10,6 +10,7 @@ import { aggregateCandles, raceSources } from '../src/lib/data.ts';
 import { DOWNTREND_BOUNCE_I18N, DOWNTREND_SELL_I18N, isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
 import type { TranslationKey } from '../src/lib/i18n.ts';
 import type { Candle, DisplayPrefs, NotifySettings } from '../src/lib/types.ts';
+import './zakat.test.ts';
 
 test('unit & karat conversions round-trip accurately', () => {
   const usdOz = 4000;

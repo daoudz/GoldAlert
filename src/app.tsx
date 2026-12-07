@@ -3,6 +3,7 @@ import { Home } from './pages/Home.tsx';
 import { ChartPage } from './pages/Chart.tsx';
 import { Advice } from './pages/Advice.tsx';
 import { Alerts } from './pages/Alerts.tsx';
+import { Zakat } from './pages/Zakat.tsx';
 import { SettingsPage } from './pages/Settings.tsx';
 import { Icon, Logo } from './components/ui.tsx';
 import { money, settings, spot, status, t, toDisplay, updateSettings } from './store.ts';
@@ -16,6 +17,7 @@ const TABS = [
   { id: 'chart', labelKey: 'nav.chart', icon: 'chart' },
   { id: 'advice', labelKey: 'nav.advice', icon: 'advice' },
   { id: 'alerts', labelKey: 'nav.alerts', icon: 'bell' },
+  { id: 'zakat', labelKey: 'nav.zakat', icon: 'zakat' },
   { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
@@ -85,6 +87,7 @@ export function App() {
         {tab === 'chart' && <ChartPage />}
         {tab === 'advice' && <Advice />}
         {tab === 'alerts' && <Alerts />}
+        {tab === 'zakat' && <Zakat />}
         {tab === 'settings' && <SettingsPage />}
         <footer class="footer muted small">
           © {new Date().getFullYear()} <b>90studio</b> · GoldAlert

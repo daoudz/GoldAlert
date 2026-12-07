@@ -27,6 +27,12 @@ const paths: Record<string, JSX.Element> = {
       <path d="M12 11v5M12 8h.01" />
     </>
   ),
+  zakat: (
+    <>
+      <path d="M12 3v18M5 7h14M8 21h8" />
+      <path d="M5 7 2.5 13a2.5 2.5 0 0 0 5 0L5 7M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {

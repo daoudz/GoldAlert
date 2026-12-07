@@ -168,6 +168,7 @@ code {
 }
 .tabs a {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -175,8 +176,14 @@ code {
   color: var(--text-3);
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 0;
+  padding: 4px 2px;
   border-radius: 10px;
+}
+.tabs a span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tabs a.on {
   color: var(--gold);
@@ -1106,4 +1113,155 @@ input[type='range'] {
   .tiles {
     grid-template-columns: 1fr 1fr;
   }
+  .tabs a {
+    font-size: 10px;
+  }
+  .zakat-row-inputs {
+    grid-template-columns: 1fr auto;
+  }
+  .zakat-row-inputs .zakat-field:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ------------------------------------------------------------ zakat */
+
+.zakat-home-desc {
+  margin: 0 0 10px;
+}
+.zakat-home-kv {
+  margin-bottom: 12px;
+}
+.zakat-home-cta {
+  width: 100%;
+}
+
+.zakat-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zakat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+}
+.zakat-row-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr auto;
+  align-items: end;
+  gap: 8px;
+}
+.zakat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.zakat-del {
+  align-self: end;
+  margin-bottom: 2px;
+}
+.zakat-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zakat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.zakat-empty p {
+  margin: 0;
+}
+
+.zakat-totals {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.zakat-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card-2);
+  margin-bottom: 12px;
+}
+.zakat-updated {
+  text-align: end;
+}
+
+.zakat-status {
+  padding: 10px 12px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+  border-inline-start: 4px solid var(--hold);
+  background: var(--card-2);
+  font-size: 13.5px;
+}
+.zakat-status.due {
+  border-inline-start-color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, var(--card-2));
+  color: var(--green);
+}
+.zakat-status.nodue {
+  border-inline-start-color: var(--hold);
+  color: var(--text-2);
+}
+
+.zakat-result {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zakat-result .calc-result {
+  margin-top: 0;
+}
+.zakat-subresult {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card-2);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zakat-nodue-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.zakat-note {
+  margin-top: 14px;
+}
+.zakat-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.zakat-note-body p {
+  margin: 0;
+  line-height: 1.5;
 }
