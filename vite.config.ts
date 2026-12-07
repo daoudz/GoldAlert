@@ -1,10 +1,22 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
 // Served at the domain root (https://goldalert.live)
 export default defineConfig({
   base: '/',
+  build: {
+    rollupOptions: {
+      input: {
+        index: resolve(__dirname, 'index.html'),
+        'seo-hydrate': resolve(__dirname, 'src/seo-hydrate.ts'),
+      },
+    },
+  },
   plugins: [
     preact(),
     VitePWA({

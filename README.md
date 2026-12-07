@@ -130,6 +130,31 @@ You don't need to read complex trading charts—open the **Advice** tab for a si
 
 ---
 
+## 🔍 Arabic SEO Landing Pages & Google Search Console
+
+At build time (`npm run build`), [`scripts/prerender-seo.ts`](scripts/prerender-seo.ts) fetches the live PAXG-USD spot price and SAR rate and prerenders 10 RTL Arabic landing pages (`lang="ar"`, `dir="rtl"`) with inline critical CSS, Open Graph tags, `hreflang` links, canonical URLs, live client hydration, `sitemap.xml`, and `robots.txt`:
+
+- **Arabic Saudi Hub:** `https://goldalert.live/ar/` — *سعر الذهب اليوم في السعودية*
+- **Karat Pages:**
+  - `https://goldalert.live/ar/saudi/24k/` — *سعر الذهب عيار 24 اليوم في السعودية*
+  - `https://goldalert.live/ar/saudi/22k/` — *سعر الذهب عيار 22 اليوم في السعودية*
+  - `https://goldalert.live/ar/saudi/21k/` — *سعر الذهب عيار 21 اليوم في السعودية*
+  - `https://goldalert.live/ar/saudi/18k/` — *سعر الذهب عيار 18 اليوم في السعودية*
+- **Saudi City Pages:**
+  - `https://goldalert.live/ar/saudi/riyadh/` — *سعر الذهب اليوم في الرياض*
+  - `https://goldalert.live/ar/saudi/jeddah/` — *سعر الذهب اليوم في جدة*
+  - `https://goldalert.live/ar/saudi/dammam/` — *سعر الذهب اليوم في الدمام*
+  - `https://goldalert.live/ar/saudi/makkah/` — *سعر الذهب اليوم في مكة المكرمة*
+  - `https://goldalert.live/ar/saudi/madinah/` — *سعر الذهب اليوم في المدينة المنورة*
+- **Crawl Files:** `https://goldalert.live/sitemap.xml` and `https://goldalert.live/robots.txt`
+
+### Google Search Console Setup
+1. Add `goldalert.live` to Google Search Console as a **Domain** property.
+2. Verify ownership with the TXT record Search Console gives you, added in Hostinger's DNS editor for `goldalert.live`.
+3. Submit `https://goldalert.live/sitemap.xml` as the sitemap.
+
+---
+
 ## 🛠️ Tech Stack & Local Development
 
 - **UI:** [Preact](https://preactjs.com/) + [`@preact/signals`](https://github.com/preactjs/signals) + TypeScript + Vite

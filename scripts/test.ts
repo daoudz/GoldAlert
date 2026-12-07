@@ -11,6 +11,7 @@ import { evaluateAlerts } from '../src/lib/alerts.ts';
 import { aggregateCandles, raceSources } from '../src/lib/data.ts';
 import { DOWNTREND_BOUNCE_I18N, DOWNTREND_SELL_I18N, isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
 import type { TranslationKey } from '../src/lib/i18n.ts';
+import { renderRobotsTxt, renderSeoPage, renderSitemapXml, SEO_PAGES, SITE_ORIGIN } from '../src/lib/seo-pages.ts';
 import type { Candle, DisplayPrefs, NotifySettings } from '../src/lib/types.ts';
 import './zakat.test.ts';
 
@@ -617,4 +618,56 @@ test('custom domain root configuration uses base "/" and https://goldalert.live 
   const notifySrc = readFileSync(resolve(root, 'src/notify.ts'), 'utf8');
   assert.match(notifySrc, /PUBLIC_APP_URL\s*=\s*'https:\/\/goldalert\.live'/);
   assert.match(notifySrc, /click:\s*PUBLIC_APP_URL/);
+});
+
+test('prerendered Arabic Saudi SEO pages, sitemap.xml, and robots.txt generate valid metadata and prices', () => {
+  assert.equal(SEO_PAGES.length, 10);
+  const paths = SEO_PAGES.map((p) => p.path);
+  assert.deepEqual(paths, [
+    '/ar/',
+    '/ar/saudi/24k/',
+    '/ar/saudi/22k/',
+    '/ar/saudi/21k/',
+    '/ar/saudi/18k/',
+    '/ar/saudi/riyadh/',
+    '/ar/saudi/jeddah/',
+    '/ar/saudi/dammam/',
+    '/ar/saudi/makkah/',
+    '/ar/saudi/madinah/',
+  ]);
+
+  const snap = { usdPerOz: 3750, sarRate: 3.75, updatedAtMs: Date.UTC(2026, 11, 8, 1, 0, 0), source: 'Coinbase (PAXG)' };
+  const titles = new Set<string>();
+  const descriptions = new Set<string>();
+
+  for (const page of SEO_PAGES) {
+    const html = renderSeoPage(page, snap, '/assets/seo-hydrate-test.js');
+    const canonical = `${SITE_ORIGIN}${page.path}`;
+    assert.match(html, /<html lang="ar" dir="rtl"/);
+    assert.ok(html.includes(`<link rel="canonical" href="${canonical}" />`));
+    assert.ok(html.includes(`<link rel="alternate" hreflang="ar-SA" href="${canonical}" />`));
+    assert.ok(html.includes(`<link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />`));
+    assert.ok(html.includes(`<meta property="og:image" content="${SITE_ORIGIN}/pwa-512x512.png" />`));
+    assert.match(html, /[\u0600-\u06FF]/);
+    assert.match(html, /452\.12/); // 3750 * 3.75 / 31.1034768 = 452.12 SAR/g 24K
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1] ?? '';
+    const desc = html.match(/<meta name="description" content="([^"]+)"/)?.[1] ?? '';
+    assert.ok(title.length > 0 && !titles.has(title));
+    assert.ok(desc.length > 0 && !descriptions.has(desc));
+    titles.add(title);
+    descriptions.add(desc);
+    for (const target of SEO_PAGES) {
+      assert.ok(html.includes(`href="${SITE_ORIGIN}${target.path}"`));
+    }
+  }
+
+  const sitemap = renderSitemapXml('2026-12-08');
+  assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}/</loc>`));
+  for (const page of SEO_PAGES) {
+    assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}${page.path}</loc>`));
+  }
+
+  const robots = renderRobotsTxt();
+  assert.match(robots, /Allow: \//);
+  assert.ok(robots.includes(`Sitemap: ${SITE_ORIGIN}/sitemap.xml`));
 });
