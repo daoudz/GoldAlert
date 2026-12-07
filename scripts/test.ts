@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { convert, toUsdOz, OZ_GRAMS, calculateShopPrice, SHOP_VAT_RATE } from '../src/lib/units.ts';
 import {
   sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup, MIN_HOURLY_CANDLES,
@@ -578,4 +580,41 @@ test('Coinbase PAXG actual API response shape (last candle = today UTC) computes
   assert.equal(resPhantom.stats.price, 3740.81);
   assert.equal(resPhantom.stats.prevClose, 3782.8);
   assert.ok(Math.abs(resPhantom.stats.change1d - expectedChange) < 1e-9);
+});
+
+test('custom domain root configuration uses base "/" and https://goldalert.live without legacy paths', () => {
+  const root = process.cwd();
+  const forbidden = new RegExp('github\\.io|/GoldAlert/', 'i');
+  const filesToCheck = [
+    'vite.config.ts',
+    'index.html',
+    'package.json',
+    'README.md',
+    '.github/workflows/alerts.yml',
+    '.github/workflows/deploy.yml',
+    'scripts/check-alerts.ts',
+    'src/notify.ts',
+    'src/sw.ts',
+  ];
+
+  for (const rel of filesToCheck) {
+    const content = readFileSync(resolve(root, rel), 'utf8');
+    assert.equal(forbidden.test(content), false, `Legacy URL/path still present in ${rel}`);
+  }
+
+  const viteCfg = readFileSync(resolve(root, 'vite.config.ts'), 'utf8');
+  assert.match(viteCfg, /base:\s*'\/'/);
+  assert.match(viteCfg, /start_url:\s*'\/'/);
+  assert.match(viteCfg, /scope:\s*'\/'/);
+
+  const html = readFileSync(resolve(root, 'index.html'), 'utf8');
+  assert.match(html, /<link rel="canonical" href="https:\/\/goldalert\.live\/"\s*\/>/);
+  assert.match(html, /href="\/favicon\.ico"/);
+
+  const alertsWorkflow = readFileSync(resolve(root, '.github/workflows/alerts.yml'), 'utf8');
+  assert.match(alertsWorkflow, /APP_URL:\s*https:\/\/goldalert\.live/);
+
+  const notifySrc = readFileSync(resolve(root, 'src/notify.ts'), 'utf8');
+  assert.match(notifySrc, /PUBLIC_APP_URL\s*=\s*'https:\/\/goldalert\.live'/);
+  assert.match(notifySrc, /click:\s*PUBLIC_APP_URL/);
 });

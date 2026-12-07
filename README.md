@@ -3,7 +3,7 @@
   <h1>GoldAlert</h1>
   <p><strong>Live Gold Prices · Plain-English Buy/Sell Recommendations · 7-Day Forecast · Price Alerts · Gold Zakat Calculator</strong></p>
   <p>
-    <a href="https://daoudz.github.io/GoldAlert/"><strong>🌐 Open Live Web & Mobile App (daoudz.github.io/GoldAlert)</strong></a>
+    <a href="https://goldalert.live"><strong>🌐 Open Live Web & Mobile App (goldalert.live)</strong></a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Version-v1.2.0-f0b90b?style=flat-square" alt="Version v1.2.0" />
@@ -105,8 +105,8 @@ You don't need to read complex trading charts—open the **Advice** tab for a si
 
 ## 📱 Install as a Mobile App (PWA)
 
-- **Android (Chrome / Edge / Samsung Internet):** Open [https://daoudz.github.io/GoldAlert/](https://daoudz.github.io/GoldAlert/), go to the **Settings** tab, and tap **Install app** (or choose **Add to Home screen** from the browser menu).
-- **iPhone / iPad (Safari):** Open [https://daoudz.github.io/GoldAlert/](https://daoudz.github.io/GoldAlert/) in Safari, tap the **Share** button, and select **Add to Home Screen**.
+- **Android (Chrome / Edge / Samsung Internet):** Open [https://goldalert.live](https://goldalert.live), go to the **Settings** tab, and tap **Install app** (or choose **Add to Home screen** from the browser menu).
+- **iPhone / iPad (Safari):** Open [https://goldalert.live](https://goldalert.live) in Safari, tap the **Share** button, and select **Add to Home Screen**.
 
 ---
 

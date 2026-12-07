@@ -16,7 +16,8 @@ export const history = signal<HistoryItem[]>([]);
 export const alertState = signal<AlertState>({});
 export const toasts = signal<(HistoryItem & { id: number })[]>([]);
 
-const ICON = './pwa-192x192.png';
+export const PUBLIC_APP_URL = 'https://goldalert.live';
+const ICON = '/pwa-192x192.png';
 
 export function isIos(): boolean {
   return /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -52,7 +53,7 @@ export async function requestPermission(): Promise<boolean> {
 
 export async function showNotification(title: string, body: string, tag = 'goldalert') {
   if (permission.value !== 'granted') return;
-  const opts: NotificationOptions = { body, tag, icon: ICON, badge: ICON, data: { url: location.href.split('#')[0] } };
+  const opts: NotificationOptions = { body, tag, icon: ICON, badge: ICON, data: { url: new URL('/', location.origin).href } };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg?.active) return await reg.showNotification(title, opts);
@@ -114,7 +115,7 @@ export async function sendNtfy(topic: string, title: string, message: string): P
     // JSON publishing goes to the server root with the topic inside the body
     const res = await fetch('https://ntfy.sh/', {
       method: 'POST',
-      body: JSON.stringify({ topic, title, message, tags: ['coin'], click: location.href.split('#')[0] }),
+      body: JSON.stringify({ topic, title, message, tags: ['coin'], click: PUBLIC_APP_URL }),
     });
     return res.ok;
   } catch {

@@ -15,7 +15,7 @@ cleanupOutdatedCaches();
 self.skipWaiting();
 clientsClaim();
 
-const ICON = './pwa-192x192.png';
+const ICON = '/pwa-192x192.png';
 
 /** Background check (Periodic Background Sync – installed PWA on Chromium/Android). */
 async function backgroundCheck() {
@@ -57,7 +57,7 @@ self.addEventListener('periodicsync', (event: any) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL('./', self.location.href).href;
+  const url = new URL('/', self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) if ('focus' in c) return (c as WindowClient).focus();

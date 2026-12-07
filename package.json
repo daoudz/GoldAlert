@@ -4,7 +4,7 @@
   "description": "Portable PWA for live gold prices, simple buy/sell recommendations, 7-day forecasts, price alerts, and gold Zakat calculator in English, Arabic, French & Urdu (GitHub Pages ready).",
   "author": "90studio",
   "license": "MIT",
-  "homepage": "https://daoudz.github.io/GoldAlert/",
+  "homepage": "https://goldalert.live",
   "repository": {
     "type": "git",
     "url": "https://github.com/daoudz/GoldAlert.git"
@@ -14,6 +14,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "verify:build": "node scripts/verify-build.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/test.ts",

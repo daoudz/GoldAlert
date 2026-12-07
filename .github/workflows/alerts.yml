@@ -51,7 +51,7 @@ jobs:
           ALERT_ABOVE: ${{ vars.ALERT_ABOVE }}
           SIGNALS: ${{ vars.SIGNALS }}
           DAILY_SUMMARY_HOUR_UTC: ${{ vars.DAILY_SUMMARY_HOUR_UTC || '6' }}
-          APP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          APP_URL: https://goldalert.live
 
       - uses: actions/cache/save@v4
         if: always() && hashFiles('.alert-state/state.json') != ''

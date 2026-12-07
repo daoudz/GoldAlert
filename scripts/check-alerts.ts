@@ -11,7 +11,7 @@
  *   SIGNALS                     "false" disables buy/sell change alerts
  *   ALERT_BELOW / ALERT_ABOVE   optional price targets in the display prefs above
  *   DAILY_SUMMARY_HOUR_UTC      hour (0-23) to send a daily summary; "off" or "" to disable. default 6
- *   APP_URL                     link opened when tapping the notification
+ *   APP_URL                     link opened when tapping the notification (default https://goldalert.live)
  *   STATE_FILE                  default .alert-state/state.json
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -28,6 +28,7 @@ const env = process.env;
 const topic = env.NTFY_TOPIC?.trim();
 const server = (env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/$/, '');
 const stateFile = env.STATE_FILE || '.alert-state/state.json';
+const appUrl = (env.APP_URL || 'https://goldalert.live').trim();
 const dry = process.argv.includes('--dry-run');
 
 const rawLang = (env.ALERT_LANG || 'en').trim().toLowerCase();
@@ -60,7 +61,7 @@ async function publish(m: AlertMessage) {
       message: m.body,
       priority: m.priority,
       tags: ['coin'],
-      ...(env.APP_URL ? { click: env.APP_URL } : {}),
+      click: appUrl,
     }),
   });
   if (!res.ok) throw new Error(`ntfy error ${res.status}: ${await res.text()}`);
