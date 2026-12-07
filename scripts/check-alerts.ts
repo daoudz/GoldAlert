@@ -17,7 +17,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fetchFx, fetchMarketBundle } from '../src/lib/data.ts';
-import { analyze } from '../src/lib/analysis.ts';
+import { analyze, resolveTodayRef } from '../src/lib/analysis.ts';
 import { evaluateAlerts, priceIn, describePrefs } from '../src/lib/alerts.ts';
 import type { AlertMessage, AlertState } from '../src/lib/alerts.ts';
 import type { DisplayPrefs, Karat, Lang, PriceTarget, Unit } from '../src/lib/types.ts';
@@ -78,9 +78,11 @@ async function main() {
   const { spot, daily, hourly, source } = bundle;
   const rates = { ...FALLBACK_RATES, ...fx.rates };
   const fmt = (x: number) => formatMoney(convert(x, rates[display.currency] ?? 1, display.unit, display.karat), display.currency, false, lang);
-  const a = analyze({ daily, hourly, price: spot.price, priceSource: spot.source, candleSource: source, fmt, lang });
-  const prevClose = daily[daily.length - 2].close;
-  const candleClose = daily[daily.length - 1].close;
+  const now = Date.now();
+  const a = analyze({ daily, hourly, price: spot.price, now, priceSource: spot.source, candleSource: source, fmt, lang });
+  const ref = resolveTodayRef(daily, now)!;
+  const prevClose = ref.prevClose;
+  const candleClose = ref.candleClose;
 
   const targets: PriceTarget[] = [];
   for (const [dir, v] of [['below', env.ALERT_BELOW], ['above', env.ALERT_ABOVE]] as const) {
@@ -98,7 +100,7 @@ async function main() {
       priceSource: spot.source,
       candleSource: source,
       rates,
-      now: Date.now(),
+      now,
       action: a?.action,
       headline: a?.headline,
       summary: a?.summary,
@@ -117,7 +119,7 @@ async function main() {
     const shown = priceIn(spot.price, rates, display);
     const priceStr = formatMoney(shown, display.currency, false, lang);
     const prefsStr = describePrefs(display, lang);
-    const chg1d = formatPct(spot.price / prevClose - 1);
+    const chg1d = formatPct(a ? a.stats.change1d : spot.price / prevClose - 1);
     const chg7d = a ? formatPct(a.stats.change7d) : '';
     const title =
       lang === 'ar'

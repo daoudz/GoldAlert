@@ -3,6 +3,7 @@ import { Card, Gauge, Icon, PatternBars, ForecastChart, ACTION_COLORS, Change } 
 import { formatDay, formatHour, formatPct } from '../lib/format.ts';
 import { WEEKDAYS_I18N, WEEKDAYS_SHORT_I18N } from '../lib/i18n.ts';
 import { convert } from '../lib/units.ts';
+import { resolveTodayRef } from '../lib/analysis.ts';
 import type { PriceTarget } from '../lib/types.ts';
 import { useState } from 'preact/hooks';
 
@@ -43,8 +44,15 @@ export function Advice() {
   const r = rate.value;
   const disp = (x: number) => convert(x, r, st.unit, st.karat);
   const sameFeed = !sources.value.spot || !sources.value.candles || sources.value.spot === sources.value.candles;
+  const ref = resolveTodayRef(daily.value, s.time);
   const hist = daily.value.slice(-30).map((c) => ({ time: c.time, value: disp(c.close) }));
-  if (hist.length && sameFeed) hist[hist.length - 1] = { ...hist[hist.length - 1], value: disp(a.stats.price) };
+  if (hist.length && sameFeed) {
+    if (ref && !ref.hasTodayCandle) {
+      hist.push({ time: ref.dayStart, value: disp(a.stats.price) });
+    } else {
+      hist[hist.length - 1] = { ...hist[hist.length - 1], value: disp(a.stats.price) };
+    }
+  }
   const fc = a.forecast.map((f) => ({ time: f.time, value: disp(f.value), lo: disp(f.lo), hi: disp(f.hi) }));
   const low = a.forecast[a.best.forecastLowIndex];
   const wk = a.best.weekdays;

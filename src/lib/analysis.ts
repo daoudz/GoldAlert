@@ -276,11 +276,105 @@ function actionFor(score: number): Action {
   return 'strong-sell';
 }
 
+export const DAY_SEC = 86400;
+
+/** Start of the UTC day (Unix seconds, 00:00:00 UTC) for a millisecond timestamp. */
+export function utcDayStart(ms: number): number {
+  return Math.floor(ms / 86_400_000) * DAY_SEC;
+}
+
+export interface TodayRef {
+  /** UTC day start (Unix seconds) of the current day */
+  dayStart: number;
+  /** true when daily[daily.length - 1] is already the current UTC day's candle */
+  hasTodayCandle: boolean;
+  /** baseline price for "Today" change: previous daily close (or current UTC day open if only 1 candle) */
+  prevClose: number;
+  /** latest candle close from the daily series */
+  candleClose: number;
+}
+
+/**
+ * Resolves the UTC day start and baseline price (previous daily close, or current UTC day open
+ * if only 1 candle exists) for computing "Today" change against the live price.
+ *
+ * - If `now` is in a newer UTC day than `daily[n - 1]`, `daily[n - 1]` is yesterday's completed
+ *   candle, so `prevClose` is `daily[n - 1].close` (never `daily[n - 2].close`).
+ * - If `daily[n - 1]` is already today's UTC candle (or `now` is omitted for historical replay),
+ *   `prevClose` is `daily[n - 2].close` (falling back to `daily[n - 1].open`).
+ */
+export function resolveTodayRef(daily: Candle[], now?: number): TodayRef | null {
+  if (!daily.length) return null;
+  const lastBar = daily[daily.length - 1];
+  const lastDayStart = Math.floor(lastBar.time / DAY_SEC) * DAY_SEC;
+  const targetDayStart = now != null && isFinite(now) ? utcDayStart(now) : lastDayStart;
+  if (targetDayStart > lastDayStart) {
+    return {
+      dayStart: targetDayStart,
+      hasTodayCandle: false,
+      prevClose: lastBar.close,
+      candleClose: lastBar.close,
+    };
+  }
+  const prevBar = daily.length >= 2 ? daily[daily.length - 2] : null;
+  const prevDayStart = prevBar ? Math.floor(prevBar.time / DAY_SEC) * DAY_SEC : null;
+  const isConsecutivePrevDay = prevDayStart != null && lastDayStart - prevDayStart === DAY_SEC;
+  return {
+    dayStart: lastDayStart,
+    hasTodayCandle: true,
+    prevClose: isConsecutivePrevDay ? prevBar!.close : lastBar.open,
+    candleClose: lastBar.close,
+  };
+}
+
+/**
+ * Builds the 1D ("Today") intraday candle series anchored at the previous daily close
+ * (or current UTC day open if daily history has a gap) at UTC 00:00 - 15m so Chart "1D"
+ * and Home "Today" compute the exact same change, including immediately after UTC midnight
+ * before or after the new daily candle arrives.
+ */
+export function buildTodayCandles(
+  intraday: Candle[],
+  daily: Candle[],
+  livePrice?: number | null,
+  now?: number,
+): Candle[] {
+  const ref = resolveTodayRef(daily, now);
+  if (!ref) return intraday;
+  const todayCandles = intraday.filter((k) => k.time >= ref.dayStart);
+  const lastDayStart = Math.floor(daily[daily.length - 1].time / DAY_SEC) * DAY_SEC;
+  const isStaleDaily = !ref.hasTodayCandle && ref.dayStart - lastDayStart > DAY_SEC;
+  const baseline = isStaleDaily && todayCandles.length ? todayCandles[0].open : ref.prevClose;
+  const anchor: Candle = {
+    time: ref.dayStart - 900,
+    open: baseline,
+    high: baseline,
+    low: baseline,
+    close: baseline,
+  };
+  if (todayCandles.length >= 1) {
+    return [anchor, ...todayCandles];
+  }
+  const p = livePrice && isFinite(livePrice) && livePrice > 0 ? livePrice : baseline;
+  return [
+    anchor,
+    {
+      time: ref.dayStart,
+      open: baseline,
+      high: Math.max(baseline, p),
+      low: Math.min(baseline, p),
+      close: p,
+    },
+  ];
+}
+
 export interface AnalyzeInput {
   daily: Candle[];
   hourly?: Candle[];
   /** live USD/oz price */
   price: number;
+  /** optional ms timestamp for the live price (defaults to treating daily[n-1] as the current day) */
+  now?: number;
   /** optional source name for `price`; if different from `candleSource`, last candle close is NOT overwritten */
   priceSource?: string;
   /** optional source name for `daily` candles */
@@ -294,20 +388,41 @@ export function analyze({
   daily,
   hourly = [],
   price,
+  now,
   priceSource,
   candleSource,
   fmt = (x) => `$${x.toFixed(2)}/oz`,
   lang = 'en',
 }: AnalyzeInput): Analysis | null {
   if (daily.length < 60) return null;
-  const closes = daily.map((c) => c.close);
-  const n = closes.length;
+  const ref = resolveTodayRef(daily, now)!;
   // Never overwrite the last daily close with a quote from a different feed.
   const sameFeed = !priceSource || !candleSource || priceSource === candleSource;
-  const effectivePrice = sameFeed && isFinite(price) && price > 0 ? price : closes[n - 1];
+  const hasLivePrice = sameFeed && isFinite(price) && price > 0;
+
+  let effectiveDaily = daily;
+  let effectivePrice: number;
+  let prevClose = ref.prevClose;
+  if (ref.hasTodayCandle) {
+    effectivePrice = hasLivePrice ? price : daily[daily.length - 1].close;
+  } else if (hasLivePrice) {
+    effectivePrice = price;
+    const todayHourly = hourly.filter((c) => c.time >= ref.dayStart);
+    const lastDayStart = Math.floor(daily[daily.length - 1].time / DAY_SEC) * DAY_SEC;
+    const isStaleDaily = ref.dayStart - lastDayStart > DAY_SEC;
+    const open = todayHourly.length ? todayHourly[0].open : ref.prevClose;
+    if (isStaleDaily && todayHourly.length) prevClose = open;
+    const high = Math.max(open, effectivePrice, ...todayHourly.map((c) => c.high));
+    const low = Math.min(open, effectivePrice, ...todayHourly.map((c) => c.low));
+    effectiveDaily = [...daily, { time: ref.dayStart, open, high, low, close: effectivePrice }];
+  } else {
+    effectivePrice = daily[daily.length - 1].close;
+  }
+
+  const closes = effectiveDaily.map((c) => c.close);
+  const n = closes.length;
   closes[n - 1] = effectivePrice;
-  const today = daily[n - 1];
-  const prevClose = closes[n - 2];
+  const today = effectiveDaily[n - 1];
 
   const s20 = last(sma(closes, 20))!;
   const s50 = last(sma(closes, 50))!;
@@ -319,7 +434,7 @@ export function analyze({
   const up = last(bb.upper)!;
   const lo = last(bb.lower)!;
   const vol = volatility(closes);
-  const a = atr(daily.slice(-60));
+  const a = atr(effectiveDaily.slice(-60));
   let forecast = holtForecast(closes, today.time);
   const rawFEnd = forecast.length ? last(forecast).value : effectivePrice;
   let forecastChange = rawFEnd / effectivePrice - 1;
@@ -698,7 +813,7 @@ export function analyze({
     .slice(0, 2)
     .map((f) => (lang === 'en' || lang === 'fr' ? f.title.toLowerCase() : f.title));
 
-  const weekdays = weekdayPattern(daily);
+  const weekdays = weekdayPattern(effectiveDaily);
   const cheapestDay = weekdays.reduce((b, x) => (x.n && x.avg < b.avg ? x : b), weekdays[1]).key;
   const hours = hourly.length >= MIN_HOURLY_CANDLES ? hourPattern(hourly) : [];
   const cheapestHour = hours.length ? hours.reduce((b, x) => (x.n && x.avg < b.avg ? x : b), hours[0]).key : null;
@@ -729,7 +844,7 @@ export function analyze({
       : '';
 
   // C.2: Smart targets — sellAbove must NEVER be below current price, and buyBelow must NEVER be above current price.
-  const recent = daily.slice(-20);
+  const recent = effectiveDaily.slice(-20);
   const support = Math.min(...recent.map((c) => c.low), effectivePrice);
   const resistance = Math.max(...recent.map((c) => c.high), effectivePrice);
   const minStep = Math.max(vol, 0.005);

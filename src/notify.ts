@@ -2,6 +2,7 @@ import { signal, effect } from '@preact/signals';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import { evaluateAlerts } from './lib/alerts.ts';
 import type { AlertMessage, AlertState } from './lib/alerts.ts';
+import { resolveTodayRef } from './lib/analysis.ts';
 import { analysis, daily, rates, settings, sources, spot, t } from './store.ts';
 
 export interface HistoryItem extends AlertMessage {
@@ -159,15 +160,17 @@ export async function startAlerts() {
     checking = true;
     queueMicrotask(async () => {
       try {
+        const now = Date.now();
+        const ref = resolveTodayRef(d, s.time ?? now);
         const res = evaluateAlerts(
           {
             price: s.price,
-            prevClose: d[d.length - 2].close,
-            candleClose: d[d.length - 1].close,
+            prevClose: ref?.prevClose ?? d[d.length - 2].close,
+            candleClose: ref?.candleClose ?? d[d.length - 1].close,
             priceSource: src.spot ?? s.source,
             candleSource: src.candles,
             rates: r,
-            now: Date.now(),
+            now,
             action: a?.action,
             headline: a?.headline,
             summary: a?.summary,

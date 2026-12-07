@@ -5,6 +5,7 @@ import { get, set } from 'idb-keyval';
 import { fetchSpot } from './lib/data.ts';
 import { evaluateAlerts } from './lib/alerts.ts';
 import type { AlertState } from './lib/alerts.ts';
+import { utcDayStart } from './lib/analysis.ts';
 import type { Settings } from './lib/types.ts';
 
 declare let self: ServiceWorkerGlobalScope & { __WB_MANIFEST: any };
@@ -20,19 +21,22 @@ const ICON = './pwa-192x192.png';
 async function backgroundCheck() {
   const settings = await get<Settings>('settings');
   if (!settings?.notify?.enabled) return;
-  const ctx = await get<{ prevClose: number; candleClose?: number; candleSource?: string; rates: Record<string, number> }>('ctx');
+  const ctx = await get<{ prevClose: number; candleClose?: number; dayStart?: number; time?: number; candleSource?: string; rates: Record<string, number> }>('ctx');
   if (!ctx) return;
   const spot = await fetchSpot(ctx.candleSource);
+  const now = Date.now();
+  const ctxDay = ctx.dayStart ?? (ctx.time ? utcDayStart(ctx.time) : 0);
+  const sameUtcDay = ctxDay > 0 && utcDayStart(now) === ctxDay;
   const prev = (await get<AlertState>('alertState')) ?? {};
   const { messages, state } = evaluateAlerts(
     {
       price: spot.price,
-      prevClose: ctx.prevClose,
+      prevClose: sameUtcDay ? ctx.prevClose : 0,
       candleClose: ctx.candleClose,
       priceSource: spot.source,
       candleSource: ctx.candleSource,
       rates: ctx.rates,
-      now: Date.now(),
+      now,
     },
     settings.notify,
     settings,

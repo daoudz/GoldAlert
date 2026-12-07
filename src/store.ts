@@ -3,7 +3,7 @@ import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { Candle, Lang, Settings, Spot } from './lib/types.ts';
 import { fetchCandles, fetchFx, fetchMarketBundle, fetchSpot } from './lib/data.ts';
 import type { Interval } from './lib/data.ts';
-import { analyze } from './lib/analysis.ts';
+import { analyze, buildTodayCandles, resolveTodayRef, utcDayStart } from './lib/analysis.ts';
 import { convert, FALLBACK_RATES } from './lib/units.ts';
 import { formatMoney } from './lib/format.ts';
 import { formatUnitLabel, isRtl, tr } from './lib/i18n.ts';
@@ -150,6 +150,7 @@ export const analysis = computed(() => {
     daily: d,
     hourly: hourly.value,
     price: s.price,
+    now: s.time,
     priceSource: sources.value.spot ?? s.source,
     candleSource: sources.value.candles,
     fmt: (x) => formatMoney(convert(x, r, st.unit, st.karat), st.currency, false, st.lang),
@@ -199,11 +200,13 @@ function saveCache() {
   } catch {
     /* quota */
   }
-  // context for background checks in the service worker (includes source + candleClose to prevent source mixing)
+  // context for background checks in the service worker (includes source + candleClose + UTC dayStart to prevent source mixing or stale day rollover)
   const d = daily.value;
+  const ref = resolveTodayRef(d, spot.value?.time ?? Date.now());
   idbSet('ctx', {
-    prevClose: d.length > 1 ? d[d.length - 2].close : 0,
-    candleClose: d.length > 0 ? d[d.length - 1].close : 0,
+    prevClose: ref?.prevClose ?? 0,
+    candleClose: ref?.candleClose ?? 0,
+    dayStart: ref?.dayStart ?? 0,
     candleSource: sources.value.candles,
     rates: rates.value,
     time: Date.now(),
@@ -288,7 +291,10 @@ export async function loadRange(r: Range): Promise<Candle[]> {
   }
 
   const c = rangeCache.get(r);
-  if (c && c.source === activeSource && Date.now() - c.t < 120_000) return c.candles;
+  const now = Date.now();
+  const cacheValid =
+    c && c.source === activeSource && now - c.t < 120_000 && (r !== '1D' || utcDayStart(c.t) === utcDayStart(now));
+  if (cacheValid) return c.candles;
 
   const fetched = await fetchCandles(interval, limit, activeSource);
   if (activeSource && fetched.source !== activeSource) {
@@ -297,16 +303,12 @@ export async function loadRange(r: Range): Promise<Candle[]> {
   }
   let candles = fetched.candles;
   // For 1D ("Today"), anchor to yesterday's daily close from the same source so Home "Today" and Chart "1D" agree.
-  if (r === '1D' && dailyRaw.value.length >= 2) {
-    const todayBar = dailyRaw.value[dailyRaw.value.length - 1];
-    const prevClose = dailyRaw.value[dailyRaw.value.length - 2].close;
-    const todayCandles = candles.filter((k) => k.time >= todayBar.time);
-    if (todayCandles.length >= 1) {
-      const anchor: Candle = { time: todayBar.time - 900, open: prevClose, high: prevClose, low: prevClose, close: prevClose };
-      candles = [anchor, ...todayCandles];
-    }
+  if (r === '1D' && dailyRaw.value.length >= 1) {
+    const sameFeed = !sources.value.spot || !sources.value.candles || sources.value.spot === sources.value.candles;
+    const liveP = sameFeed ? spot.value?.price : null;
+    candles = buildTodayCandles(candles, dailyRaw.value, liveP, spot.value?.time ?? now);
   }
-  rangeCache.set(r, { t: Date.now(), source: sources.value.candles, candles });
+  rangeCache.set(r, { t: now, source: sources.value.candles, candles });
   return candles;
 }
 

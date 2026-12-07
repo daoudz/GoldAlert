@@ -5,6 +5,7 @@ import {
 import type { Range } from '../store.ts';
 import { Card, Change, Segmented, Toggle } from '../components/ui.tsx';
 import { PriceChart } from '../components/PriceChart.tsx';
+import { resolveTodayRef, utcDayStart } from '../lib/analysis.ts';
 import type { Candle } from '../lib/types.ts';
 
 export function ChartPage() {
@@ -21,6 +22,7 @@ export function ChartPage() {
   const src = sources.value;
   const sameFeed = !src.spot || !src.candles || src.spot === src.candles;
   const livePrice = sameFeed ? s?.price : undefined;
+  const dayKey = s?.time ? utcDayStart(s.time) : 0;
 
   useEffect(() => {
     let alive = true;
@@ -31,31 +33,54 @@ export function ChartPage() {
     return () => {
       alive = false;
     };
-  }, [range, src.candles, daily.value.length, hourly.value.length, month4h.value.length]);
+  }, [range, src.candles, daily.value, hourly.value, month4h.value, dayKey]);
+
+  // Append an initial bar for today on UTC rollover (daily ranges only) so PriceChart
+  // updates today's bar on live ticks without overwriting yesterday's completed candle.
+  const baseCandles = useMemo(() => {
+    if (!candles.length || !sameFeed || RANGES[range].interval !== '1d' || !dayKey) return candles;
+    const ref = resolveTodayRef(candles, dayKey * 1000);
+    if (!ref || ref.hasTodayCandle) return candles;
+    return [
+      ...candles,
+      { time: ref.dayStart, open: ref.prevClose, high: ref.prevClose, low: ref.prevClose, close: ref.prevClose },
+    ];
+  }, [candles, sameFeed, range, dayKey]);
 
   // keep the last candle in sync with the same-source live price
   const live = useMemo(() => {
-    if (!candles.length || !livePrice) return candles;
-    const c = [...candles];
+    if (!baseCandles.length || !livePrice) return baseCandles;
+    const c = [...baseCandles];
     const l = { ...c[c.length - 1] };
     l.close = livePrice;
     l.high = Math.max(l.high, livePrice);
     l.low = Math.min(l.low, livePrice);
     c[c.length - 1] = l;
     return c;
-  }, [candles, livePrice]);
+  }, [baseCandles, livePrice]);
 
   const liveDaily = useMemo(() => {
     const d = daily.value;
     if (!d.length || !livePrice) return d;
+    const ref = resolveTodayRef(d, s?.time);
     const c = [...d];
+    if (ref && !ref.hasTodayCandle) {
+      c.push({
+        time: ref.dayStart,
+        open: ref.prevClose,
+        high: Math.max(ref.prevClose, livePrice),
+        low: Math.min(ref.prevClose, livePrice),
+        close: livePrice,
+      });
+      return c;
+    }
     const l = { ...c[c.length - 1] };
     l.close = livePrice;
     l.high = Math.max(l.high, livePrice);
     l.low = Math.min(l.low, livePrice);
     c[c.length - 1] = l;
     return c;
-  }, [daily.value, livePrice]);
+  }, [daily.value, livePrice, s?.time]);
 
   const r = rate.value;
   // only recompute the forecast overlay when the underlying daily data changes (not on every tick)
@@ -84,7 +109,7 @@ export function ChartPage() {
           <div class="empty">{t('chart.loadError')} {err}</div>
         ) : live.length ? (
           <PriceChart
-            candles={candles}
+            candles={baseCandles}
             dailyCandles={liveDaily}
             livePrice={livePrice}
             conv={conv}

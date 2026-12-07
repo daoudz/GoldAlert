@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { convert, toUsdOz, OZ_GRAMS, calculateShopPrice, SHOP_VAT_RATE } from '../src/lib/units.ts';
-import { sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup, MIN_HOURLY_CANDLES } from '../src/lib/analysis.ts';
+import {
+  sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup, MIN_HOURLY_CANDLES,
+  resolveTodayRef, buildTodayCandles, utcDayStart,
+} from '../src/lib/analysis.ts';
 import { evaluateAlerts } from '../src/lib/alerts.ts';
 import { aggregateCandles, raceSources } from '../src/lib/data.ts';
 import { DOWNTREND_BOUNCE_I18N, DOWNTREND_SELL_I18N, isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
@@ -379,4 +382,137 @@ test('all new i18n keys and downtrend strings are translated in en, ar, fr, and 
     assert.ok(DOWNTREND_SELL_I18N[lang].sell.headline.length > 0);
     assert.ok(DOWNTREND_SELL_I18N[lang]['strong-sell'].headline.length > 0);
   }
+});
+
+test('today change uses previous daily close (or current UTC day open) vs live price across a new-day candle', () => {
+  const dayStart = (y: number, m: number, d: number) => Date.UTC(y, m, d, 0, 0, 0) / 1000;
+  const dec6 = dayStart(2026, 11, 6);
+  const dec7 = dayStart(2026, 11, 7);
+  const dec8 = dayStart(2026, 11, 8);
+  const nowDec7 = Date.UTC(2026, 11, 7, 0, 15, 0); // 00:15 UTC on Dec 7
+
+  assert.equal(utcDayStart(nowDec7), dec7);
+
+  // 120 daily candles ending on Dec 6: Dec 5 closed at 3700, Dec 6 closed at 3750 (wide range 3680..3820)
+  const dailyUpToDec6: Candle[] = Array.from({ length: 120 }, (_, i) => {
+    const t = dec6 - (119 - i) * 86400;
+    if (i === 118) return { time: t, open: 3690, high: 3710, low: 3685, close: 3700 };
+    if (i === 119) return { time: t, open: 3700, high: 3820, low: 3680, close: 3750 };
+    const c = 3650 + (i % 7) * 5;
+    return { time: t, open: c - 2, high: c + 5, low: c - 5, close: c };
+  });
+
+  // 1) New UTC day (Dec 7) BEFORE the Dec 7 daily candle has arrived:
+  //    prevClose must be Dec 6 close (3750), NOT Dec 5 close (3700).
+  const livePrice = 3765;
+  const refBefore = resolveTodayRef(dailyUpToDec6, nowDec7);
+  assert.ok(refBefore);
+  assert.equal(refBefore.hasTodayCandle, false);
+  assert.equal(refBefore.dayStart, dec7);
+  assert.equal(refBefore.prevClose, 3750);
+
+  const resBefore = analyze({ daily: dailyUpToDec6, price: livePrice, now: nowDec7 });
+  assert.ok(resBefore);
+  assert.equal(resBefore.stats.prevClose, 3750);
+  assert.equal(resBefore.stats.price, livePrice);
+  assert.ok(Math.abs(resBefore.stats.change1d - (livePrice / 3750 - 1)) < 1e-9);
+  assert.equal(resBefore.stats.dayHigh, 3765);
+  assert.equal(resBefore.stats.dayLow, 3750);
+  assert.equal(resBefore.forecast[0].time, dec8);
+
+  // 2) New UTC day (Dec 7) AFTER the new-day candle arrives:
+  //    prevClose is still 3750, live price (3765) overrides stale candle close (3758).
+  const newDayCandle: Candle = { time: dec7, open: 3750, high: 3768, low: 3748, close: 3758 };
+  const dailyWithNewDay = [...dailyUpToDec6, newDayCandle];
+  const refAfter = resolveTodayRef(dailyWithNewDay, nowDec7);
+  assert.ok(refAfter);
+  assert.equal(refAfter.hasTodayCandle, true);
+  assert.equal(refAfter.dayStart, dec7);
+  assert.equal(refAfter.prevClose, 3750);
+
+  const resAfter = analyze({ daily: dailyWithNewDay, price: livePrice, now: nowDec7 });
+  assert.ok(resAfter);
+  assert.equal(resAfter.stats.prevClose, 3750);
+  assert.equal(resAfter.stats.price, livePrice);
+  assert.ok(Math.abs(resAfter.stats.change1d - (livePrice / 3750 - 1)) < 1e-9);
+  assert.equal(resAfter.stats.dayHigh, 3768);
+  assert.equal(resAfter.stats.dayLow, 3748);
+
+  // 3) Single-candle fallback uses current UTC day's open; empty returns null.
+  assert.equal(resolveTodayRef([], nowDec7), null);
+  const singleRef = resolveTodayRef([{ time: dec7, open: 3752, high: 3760, low: 3749, close: 3758 }], nowDec7);
+  assert.ok(singleRef);
+  assert.equal(singleRef.prevClose, 3752);
+
+  // 4) Hourly candles on the new UTC day contribute to dayHigh/dayLow before daily candle arrives.
+  const hourlyDec7: Candle[] = [
+    { time: dec6 + 23 * 3600, open: 3740, high: 3900, low: 3600, close: 3750 }, // yesterday - must be excluded
+    { time: dec7, open: 3751, high: 3772, low: 3746, close: 3760 }, // today
+  ];
+  const resWithHourly = analyze({ daily: dailyUpToDec6, hourly: hourlyDec7, price: livePrice, now: nowDec7 });
+  assert.ok(resWithHourly);
+  assert.equal(resWithHourly.stats.dayHigh, 3772);
+  assert.equal(resWithHourly.stats.dayLow, 3746);
+
+  // 5) Mixed-source live price on a new UTC day must not fabricate a today move.
+  const resMixed = analyze({
+    daily: dailyUpToDec6,
+    price: 3900,
+    now: nowDec7,
+    priceSource: 'gold-api.com',
+    candleSource: 'Kraken (PAXG)',
+  });
+  assert.ok(resMixed);
+  assert.equal(resMixed.stats.price, 3750);
+  assert.equal(resMixed.stats.change1d, 0);
+
+  // 6) Chart 1D builder stays anchored to previous daily close both before and after today's 15m candles arrive.
+  const yesterdayIntraday: Candle[] = [
+    { time: dec6 + 23 * 3600, open: 3740, high: 3752, low: 3738, close: 3748 },
+    { time: dec6 + 23 * 3600 + 2700, open: 3748, high: 3751, low: 3745, close: 3750 },
+  ];
+  const chartBefore15m = buildTodayCandles(yesterdayIntraday, dailyUpToDec6, livePrice, nowDec7);
+  assert.equal(chartBefore15m.length, 2);
+  assert.equal(chartBefore15m[0].close, 3750);
+  assert.equal(chartBefore15m[1].close, livePrice);
+  assert.ok(Math.abs(livePrice / chartBefore15m[0].close - 1 - resAfter.stats.change1d) < 1e-9);
+
+  const intradayWithNewDay: Candle[] = [
+    ...yesterdayIntraday,
+    { time: dec7, open: 3750, high: 3762, low: 3749, close: 3760 },
+  ];
+  const chartAfter15m = buildTodayCandles(intradayWithNewDay, dailyWithNewDay, livePrice, nowDec7);
+  assert.equal(chartAfter15m.length, 2);
+  assert.equal(chartAfter15m[0].time, dec7 - 900);
+  assert.equal(chartAfter15m[0].close, 3750);
+  assert.equal(chartAfter15m[1].time, dec7);
+  assert.ok(Math.abs(livePrice / chartAfter15m[0].close - 1 - resAfter.stats.change1d) < 1e-9);
+
+  // 7) Missing-day gap before today's new-day candle (e.g. Dec 5 -> Dec 7, missing Dec 6):
+  //    must use current UTC day's open (3756), NOT 2 days ago's close (3700).
+  const dailyUpToDec5 = dailyUpToDec6.slice(0, -1); // ends on Dec 5 (close 3700)
+  const gappedNewDay: Candle = { time: dec7, open: 3756, high: 3770, low: 3752, close: 3760 };
+  const dailyWithGap = [...dailyUpToDec5, gappedNewDay];
+  const refGap = resolveTodayRef(dailyWithGap, nowDec7);
+  assert.ok(refGap);
+  assert.equal(refGap.hasTodayCandle, true);
+  assert.equal(refGap.prevClose, 3756);
+
+  const resGap = analyze({ daily: dailyWithGap, price: livePrice, now: nowDec7 });
+  assert.ok(resGap);
+  assert.equal(resGap.stats.prevClose, 3756);
+  assert.ok(Math.abs(resGap.stats.change1d - (livePrice / 3756 - 1)) < 1e-9);
+
+  const chartGap = buildTodayCandles(intradayWithNewDay, dailyWithGap, livePrice, nowDec7);
+  assert.equal(chartGap[0].close, 3756);
+
+  // 8) Stale daily cache (ends 2 days ago on Dec 5, close 3700) when today's hourly/15m candles exist:
+  //    must use today's UTC open (3751 / 3750) rather than the 2-day-old daily close (3700).
+  const resStaleWithHourly = analyze({ daily: dailyUpToDec5, hourly: hourlyDec7, price: livePrice, now: nowDec7 });
+  assert.ok(resStaleWithHourly);
+  assert.equal(resStaleWithHourly.stats.prevClose, 3751);
+  assert.ok(Math.abs(resStaleWithHourly.stats.change1d - (livePrice / 3751 - 1)) < 1e-9);
+
+  const chartStaleWith15m = buildTodayCandles(intradayWithNewDay, dailyUpToDec5, livePrice, nowDec7);
+  assert.equal(chartStaleWith15m[0].close, 3750);
 });
