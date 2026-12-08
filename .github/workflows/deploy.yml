@@ -78,3 +78,41 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  trigger-hostinger-rebuild:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sync feat/hostinger-deploy with main and push empty rebuild commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main feat/hostinger-deploy
+          git checkout -B feat/hostinger-deploy origin/feat/hostinger-deploy
+
+          if git merge-base --is-ancestor HEAD origin/main; then
+            git merge --ff-only origin/main
+          elif git merge-base --is-ancestor origin/main HEAD; then
+            if ! git diff --quiet origin/main..HEAD; then
+              echo "ERROR: feat/hostinger-deploy has non-empty file differences from main; aborting instead of force pushing." >&2
+              exit 1
+            fi
+          else
+            BASE=$(git merge-base origin/main HEAD)
+            if ! git diff --quiet "${BASE}"..HEAD; then
+              echo "ERROR: feat/hostinger-deploy diverged from main with file changes; aborting instead of force pushing." >&2
+              exit 1
+            fi
+            git merge --no-edit origin/main
+          fi
+
+          TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          git commit --allow-empty -m "chore: hourly hostinger rebuild ${TS}"
+          git push origin feat/hostinger-deploy

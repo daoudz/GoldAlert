@@ -890,6 +890,10 @@ test('deploy workflow publishes dist to hostinger branch, keeps Pages deploy unt
   assert.match(yml, /actions\/configure-pages@v5/);
   assert.match(yml, /actions\/upload-pages-artifact@v3/);
   assert.match(yml, /actions\/deploy-pages@v4/);
+  assert.match(yml, /trigger-hostinger-rebuild:[\s\S]*needs:\s*deploy/);
+  assert.match(yml, /git commit --allow-empty -m "chore: hourly hostinger rebuild \$\{TS\}"/);
+  assert.match(yml, /git push origin feat\/hostinger-deploy/);
+  assert.equal(/git push[^\n]*--force[^\n]*feat\/hostinger-deploy/.test(yml), false);
 });
 
 test('alerts workflow triggers deploy.yml on schedule or workflow_dispatch with 50-minute throttle and Hostinger PHP scripts exist', () => {
