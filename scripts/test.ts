@@ -889,3 +889,14 @@ test('deploy workflow configures hourly cron, manual dispatch, push, concurrency
   assert.match(yml, /actions\/upload-pages-artifact@v3/);
   assert.match(yml, /actions\/deploy-pages@v4/);
 });
+
+test('alerts workflow triggers deploy.yml on schedule with 50-minute throttle and actions: write permission', () => {
+  const alertsYml = readFileSync(resolve(process.cwd(), '.github/workflows/alerts.yml'), 'utf8');
+  assert.match(alertsYml, /actions:\s*write/);
+  assert.match(alertsYml, /id:\s*alerts/);
+  assert.match(alertsYml, /github\.event_name\s*==\s*'schedule'/);
+  assert.match(alertsYml, /steps\.alerts\.outcome\s*==\s*'success'\s*\|\|\s*steps\.alerts\.outcome\s*==\s*'skipped'/);
+  assert.match(alertsYml, /-lt\s+50/);
+  assert.match(alertsYml, /gh workflow run deploy\.yml --ref main/);
+  assert.match(alertsYml, /APP_URL:\s*https:\/\/goldalert\.live/);
+});

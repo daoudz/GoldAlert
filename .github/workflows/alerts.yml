@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: alerts
@@ -21,6 +22,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +42,8 @@ jobs:
           key: alert-state-${{ github.run_id }}
           restore-keys: alert-state-
 
-      - name: Check prices and notify
+      - id: alerts
+        name: Check prices and notify
         run: node scripts/check-alerts.ts
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -58,3 +63,31 @@ jobs:
         with:
           path: .alert-state
           key: alert-state-${{ github.run_id }}
+
+      - name: Trigger hourly site rebuild if stale (>50 min)
+        if: ${{ github.event_name == 'schedule' && (steps.alerts.outcome == 'success' || steps.alerts.outcome == 'skipped') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ACTIVE_COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?per_page=5" \
+            --jq '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting")] | length')
+          if [ "${ACTIVE_COUNT}" -gt 0 ]; then
+            echo "Deploy run already active (${ACTIVE_COUNT}); skipping dispatch."
+            exit 0
+          fi
+
+          LAST_SUCCESS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0].updated_at // empty')
+          if [ -n "${LAST_SUCCESS}" ]; then
+            LAST_EPOCH=$(date -d "${LAST_SUCCESS}" +%s)
+            NOW_EPOCH=$(date +%s)
+            AGE_MIN=$(( (NOW_EPOCH - LAST_EPOCH) / 60 ))
+            if [ "${AGE_MIN}" -lt 50 ]; then
+              echo "Last successful deploy was ${AGE_MIN}m ago (< 50m); skipping dispatch."
+              exit 0
+            fi
+          fi
+
+          echo "Last successful deploy is stale (>50m) or missing; dispatching deploy.yml..."
+          gh workflow run deploy.yml --ref main
