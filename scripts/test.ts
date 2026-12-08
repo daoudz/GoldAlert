@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { convert, toUsdOz, OZ_GRAMS, calculateShopPrice, SHOP_VAT_RATE } from '../src/lib/units.ts';
 import {
   sma, ema, rsi, bollinger, holtForecast, analyze, actionGroup, MIN_HOURLY_CANDLES,
@@ -11,7 +12,24 @@ import { evaluateAlerts } from '../src/lib/alerts.ts';
 import { aggregateCandles, raceSources } from '../src/lib/data.ts';
 import { DOWNTREND_BOUNCE_I18N, DOWNTREND_SELL_I18N, isRtl, LANGUAGES, tr } from '../src/lib/i18n.ts';
 import type { TranslationKey } from '../src/lib/i18n.ts';
-import { renderRobotsTxt, renderSeoPage, renderSitemapXml, SEO_PAGES, SITE_ORIGIN } from '../src/lib/seo-pages.ts';
+import {
+  APP_ROUTE_PAGES,
+  ENGLISH_HOME_INTRO,
+  formatUtcDisplay,
+  formatUtcIso,
+  injectEnglishHomeHtml,
+  OG_IMAGE_AR_URL,
+  OG_IMAGE_URL,
+  render404Page,
+  renderAppRoutePage,
+  renderRobotsTxt,
+  renderSeoPage,
+  renderSitemapXml,
+  SEO_PAGES,
+  SITE_ORIGIN,
+  validatePriceSnapshot,
+} from '../src/lib/seo-pages.ts';
+import { MAX_CACHE_AGE_MS, resolveSnapshot } from './prerender-seo.ts';
 import type { Candle, DisplayPrefs, NotifySettings } from '../src/lib/types.ts';
 import './zakat.test.ts';
 
@@ -647,7 +665,22 @@ test('prerendered Arabic Saudi SEO pages, sitemap.xml, and robots.txt generate v
     assert.ok(html.includes(`<link rel="canonical" href="${canonical}" />`));
     assert.ok(html.includes(`<link rel="alternate" hreflang="ar-SA" href="${canonical}" />`));
     assert.ok(html.includes(`<link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />`));
-    assert.ok(html.includes(`<meta property="og:image" content="${SITE_ORIGIN}/pwa-512x512.png" />`));
+    assert.ok(html.includes(`<meta property="og:image" content="${OG_IMAGE_AR_URL}" />`));
+    assert.ok(html.includes('<meta property="og:image:width" content="1200" />'));
+    assert.ok(html.includes('<meta property="og:image:height" content="630" />'));
+    assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image" />'));
+    assert.ok(html.includes(`"dateModified":"${formatUtcIso(snap.updatedAtMs)}"`));
+    assert.ok(
+      html.includes(
+        `Updated: <time data-gold-updated-utc="1" datetime="${formatUtcIso(snap.updatedAtMs)}">${formatUtcDisplay(snap.updatedAtMs)}</time>`,
+      ),
+    );
+    assert.equal(html.includes(`<span data-gold-updated="1">تحديث الآن · ${snap.source}</span>`), false);
+    assert.ok(html.includes(`href="${SITE_ORIGIN}/zakat/"`));
+    assert.ok(html.includes(`href="${SITE_ORIGIN}/advice/"`));
+    assert.ok(html.includes(`href="${SITE_ORIGIN}/alerts/"`));
+    assert.ok(html.includes(`href="${SITE_ORIGIN}/chart/"`));
+    assert.equal(html.includes('/#/'), false);
     assert.match(html, /[\u0600-\u06FF]/);
     assert.match(html, /452\.12/); // 3750 * 3.75 / 31.1034768 = 452.12 SAR/g 24K
     const title = html.match(/<title>([^<]+)<\/title>/)?.[1] ?? '';
@@ -661,8 +694,13 @@ test('prerendered Arabic Saudi SEO pages, sitemap.xml, and robots.txt generate v
     }
   }
 
-  const sitemap = renderSitemapXml('2026-12-08');
+  const lastmod = formatUtcIso(snap.updatedAtMs);
+  const sitemap = renderSitemapXml(lastmod);
   assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}/</loc>`));
+  assert.ok(sitemap.includes(`<lastmod>${lastmod}</lastmod>`));
+  for (const route of APP_ROUTE_PAGES) {
+    assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}${route.path}</loc>`));
+  }
   for (const page of SEO_PAGES) {
     assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}${page.path}</loc>`));
   }
@@ -670,4 +708,184 @@ test('prerendered Arabic Saudi SEO pages, sitemap.xml, and robots.txt generate v
   const robots = renderRobotsTxt();
   assert.match(robots, /Allow: \//);
   assert.ok(robots.includes(`Sitemap: ${SITE_ORIGIN}/sitemap.xml`));
+});
+
+test('price snapshot validation rejects zero, negative, NaN, and empty values', () => {
+  const valid = { usdPerOz: 3750, sarRate: 3.75, updatedAtMs: Date.UTC(2026, 11, 8, 5, 7, 0), source: 'Coinbase (PAXG)' };
+  assert.doesNotThrow(() => validatePriceSnapshot(valid));
+  assert.throws(() => validatePriceSnapshot({ ...valid, usdPerOz: 0 }));
+  assert.throws(() => validatePriceSnapshot({ ...valid, usdPerOz: -100 }));
+  assert.throws(() => validatePriceSnapshot({ ...valid, usdPerOz: Number.NaN }));
+  assert.throws(() => validatePriceSnapshot({ ...valid, sarRate: 0 }));
+  assert.throws(() => validatePriceSnapshot({ ...valid, source: '' }));
+});
+
+test('prerendered English home, clean app routes, and custom 404 meet SEO and routing requirements', () => {
+  const words = ENGLISH_HOME_INTRO.trim().split(/\s+/).length;
+  assert.ok(words >= 80 && words <= 150, `ENGLISH_HOME_INTRO must be 80-150 words, got ${words}`);
+
+  const snap = { usdPerOz: 3750, sarRate: 3.75, updatedAtMs: Date.UTC(2026, 11, 8, 5, 7, 0), source: 'Coinbase (PAXG)' };
+  const indexTemplate = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+  const homeHtml = injectEnglishHomeHtml(indexTemplate, snap);
+  assert.match(homeHtml, /<html lang="en"/);
+  assert.equal((homeHtml.match(/<h1\b/gi) ?? []).length, 1);
+  assert.match(homeHtml, /452\.12/); // 24K SAR/g
+  assert.ok(homeHtml.includes('24K') && homeHtml.includes('22K') && homeHtml.includes('21K') && homeHtml.includes('18K'));
+  assert.ok(homeHtml.includes('href="/zakat/"'));
+  assert.ok(homeHtml.includes('href="/advice/"'));
+  assert.ok(homeHtml.includes('href="/alerts/"'));
+  assert.ok(homeHtml.includes('href="/ar/"'));
+  assert.ok(homeHtml.includes(`Updated: <time datetime="${formatUtcIso(snap.updatedAtMs)}">${formatUtcDisplay(snap.updatedAtMs)}</time>`));
+  assert.ok(homeHtml.includes(`<meta property="og:image" content="${OG_IMAGE_URL}" />`));
+  assert.equal(/needs JavaScript/i.test(homeHtml), false);
+  assert.equal(/SAR[\s\u00a0][\d,.]+\/g[^"]*in SAR/i.test(homeHtml), false);
+
+  // Idempotency: re-running injectEnglishHomeHtml on already-prerendered HTML must succeed cleanly
+  const snap2 = { ...snap, usdPerOz: 3800, updatedAtMs: Date.UTC(2026, 11, 8, 6, 7, 0) };
+  const homeHtml2 = injectEnglishHomeHtml(homeHtml, snap2);
+  assert.equal((homeHtml2.match(/<h1\b/gi) ?? []).length, 1);
+  assert.equal((homeHtml2.match(/application\/ld\+json/g) ?? []).length, 1);
+  assert.ok(homeHtml2.includes(`"dateModified":"${formatUtcIso(snap2.updatedAtMs)}"`));
+
+  const bundle = {
+    scriptTag: '<script type="module" crossorigin src="/assets/index-test.js"></script>',
+    preloadTags: ['<link rel="modulepreload" crossorigin href="/assets/zakat-test.js">'],
+    styleTag: '<link rel="stylesheet" crossorigin href="/assets/index-test.css">',
+    manifestTag: '<link rel="manifest" href="/manifest.webmanifest">',
+  };
+  for (const route of APP_ROUTE_PAGES) {
+    const html = renderAppRoutePage(route, snap, bundle);
+    const canonical = `${SITE_ORIGIN}${route.path}`;
+    assert.equal((html.match(/<h1\b/gi) ?? []).length, 1);
+    assert.ok(html.includes(`<link rel="canonical" href="${canonical}" />`));
+    assert.ok(html.includes(`<meta property="og:image" content="${OG_IMAGE_URL}" />`));
+    assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image" />'));
+    assert.ok(html.includes(`"dateModified":"${formatUtcIso(snap.updatedAtMs)}"`));
+    assert.match(html, /452\.12/);
+    assert.equal(/SAR[\s\u00a0][\d,.]+\/g[^"]*in SAR/i.test(html), false);
+    assert.ok(html.includes(bundle.scriptTag));
+    assert.ok(html.includes(bundle.preloadTags[0]));
+  }
+
+  const html404 = render404Page();
+  assert.equal((html404.match(/<h1\b/gi) ?? []).length, 1);
+  assert.match(html404, /<meta name="robots" content="noindex/);
+  assert.ok(html404.includes('href="/"'));
+  assert.ok(html404.includes('href="/zakat/"'));
+  assert.ok(html404.includes('href="/advice/"'));
+  assert.ok(html404.includes('href="/alerts/"'));
+  assert.ok(html404.includes('href="/ar/"'));
+
+  // Verify 404 script forwards only known app routes and never redirects unknown paths
+  const scriptMatch = html404.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+  const run404Script = (pathname: string): string | null => {
+    let redirected: string | null = null;
+    const fn = new Function('location', scriptMatch[1]);
+    fn({ pathname, replace: (u: string) => (redirected = u) });
+    return redirected;
+  };
+  assert.equal(run404Script('/zakat'), '/#/zakat');
+  assert.equal(run404Script('/ADVICE/'), '/#/advice');
+  assert.equal(run404Script('/settings'), '/#/settings');
+  assert.equal(run404Script('/unknown-page'), null);
+  assert.equal(run404Script('/zakat/extra'), null);
+  assert.equal(run404Script('/constructor'), null);
+  assert.equal(run404Script('/404.html'), null);
+});
+
+test('resolveSnapshot handles live fetch, invalid FX rate, cached outage fallback, stale cache, and fail-closed outage', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goldalert-snap-'));
+  const cacheFile = join(dir, 'last-price.json');
+  const t0 = Date.UTC(2026, 11, 8, 5, 7, 0);
+  try {
+    // 1) Live fetch succeeds and writes cache; invalid FX SAR=0 falls back safely to 3.75
+    const liveRes = await resolveSnapshot({
+      cacheFile,
+      nowMs: t0,
+      fetchSpotFn: async () => ({ price: 3760.5, time: t0, source: 'Coinbase (PAXG)' }),
+      fetchFxFn: async () => ({ rates: { SAR: 0 }, source: 'broken-fx' }),
+    });
+    assert.equal(liveRes.fromCache, false);
+    assert.equal(liveRes.snapshot.usdPerOz, 3760.5);
+    assert.equal(liveRes.snapshot.sarRate, 3.75);
+
+    // 2) Live outage with fresh cached snapshot (<48h) falls back cleanly
+    const fallbackRes = await resolveSnapshot({
+      cacheFile,
+      nowMs: t0 + 3 * 3600 * 1000,
+      fetchSpotFn: async () => {
+        throw new Error('network down');
+      },
+      fetchFxFn: async () => {
+        throw new Error('fx down');
+      },
+    });
+    assert.equal(fallbackRes.fromCache, true);
+    assert.equal(fallbackRes.snapshot.usdPerOz, 3760.5);
+    assert.equal(fallbackRes.snapshot.updatedAtMs, t0);
+
+    // 3) Live outage with stale cache (>48h) fails closed instead of publishing old prices forever
+    await assert.rejects(
+      resolveSnapshot({
+        cacheFile,
+        nowMs: t0 + MAX_CACHE_AGE_MS + 60_000,
+        fetchSpotFn: async () => {
+          throw new Error('network down');
+        },
+        fetchFxFn: async () => {
+          throw new Error('fx down');
+        },
+      }),
+      /no valid cached fallback/,
+    );
+
+    // 4) Live outage with zero/corrupt cache fails closed
+    writeFileSync(cacheFile, JSON.stringify({ usdPerOz: 0, sarRate: 3.75, updatedAtMs: t0, source: 'bad' }), 'utf8');
+    await assert.rejects(
+      resolveSnapshot({
+        cacheFile,
+        nowMs: t0,
+        fetchSpotFn: async () => {
+          throw new Error('network down');
+        },
+        fetchFxFn: async () => {
+          throw new Error('fx down');
+        },
+      }),
+      /no valid cached fallback/,
+    );
+
+    // 5) Live outage with no cache file at all fails closed
+    await assert.rejects(
+      resolveSnapshot({
+        cacheFile: join(dir, 'does-not-exist.json'),
+        nowMs: t0,
+        fetchSpotFn: async () => {
+          throw new Error('network down');
+        },
+        fetchFxFn: async () => {
+          throw new Error('fx down');
+        },
+      }),
+      /no valid cached fallback/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('deploy workflow configures hourly cron, manual dispatch, push, concurrency, and Pages permissions', () => {
+  const yml = readFileSync(resolve(process.cwd(), '.github/workflows/deploy.yml'), 'utf8');
+  assert.match(yml, /cron:\s*'7 \* \* \* \*'/);
+  assert.match(yml, /workflow_dispatch:/);
+  assert.match(yml, /branches:\s*\[main\]/);
+  assert.match(yml, /contents:\s*read/);
+  assert.match(yml, /pages:\s*write/);
+  assert.match(yml, /id-token:\s*write/);
+  assert.match(yml, /concurrency:/);
+  assert.match(yml, /prerender-price-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/);
+  assert.match(yml, /actions\/configure-pages@v5/);
+  assert.match(yml, /actions\/upload-pages-artifact@v3/);
+  assert.match(yml, /actions\/deploy-pages@v4/);
 });

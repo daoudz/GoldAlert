@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>GoldAlert — Live Gold Prices</title>
-    <meta name="description" content="Live gold prices, simple buy/sell advice, 7-day forecast and alerts for big price moves." />
+    <title>GoldAlert — Live Gold Prices in Saudi Arabia (SAR)</title>
+    <meta name="description" content="Live gold prices today in Saudi Arabia in SAR for 24K, 22K, 21K and 18K per gram, plus gold Zakat calculator, buy/sell advice, 7-day forecast and price alerts." />
     <meta name="theme-color" content="#0b0e11" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -17,17 +17,23 @@
     <link rel="alternate" hreflang="x-default" href="https://goldalert.live/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="GoldAlert" />
-    <meta property="og:title" content="GoldAlert — Live Gold Prices" />
-    <meta property="og:description" content="Live gold prices, simple buy/sell advice, 7-day forecast, Zakat calculator and alerts for big price moves." />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="ar_SA" />
+    <meta property="og:title" content="GoldAlert — Live Gold Prices in Saudi Arabia (SAR)" />
+    <meta property="og:description" content="Live 24K, 22K, 21K and 18K gold prices in SAR, gold Zakat calculator, buy/sell advice, 7-day forecast and price alerts." />
     <meta property="og:url" content="https://goldalert.live/" />
-    <meta property="og:image" content="https://goldalert.live/pwa-512x512.png" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="GoldAlert — Live Gold Prices" />
-    <meta name="twitter:description" content="Live gold prices, simple buy/sell advice, 7-day forecast, Zakat calculator and alerts." />
-    <meta name="twitter:image" content="https://goldalert.live/pwa-512x512.png" />
+    <meta property="og:image" content="https://goldalert.live/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="GoldAlert — Live gold prices in SAR and Arabic" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="GoldAlert — Live Gold Prices in Saudi Arabia (SAR)" />
+    <meta name="twitter:description" content="Live 24K, 22K, 21K and 18K gold prices in SAR, gold Zakat calculator, buy/sell advice, 7-day forecast and price alerts." />
+    <meta name="twitter:image" content="https://goldalert.live/og-image.png" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <!-- JSON_LD -->
     <script>
       try {
         var s = JSON.parse(localStorage.getItem('goldalert.settings.v1') || '{}');
@@ -41,7 +47,7 @@
   </head>
   <body>
     <div id="app"></div>
-    <noscript>GoldAlert needs JavaScript to show live prices.</noscript>
+    <noscript><p class="noscript-note">Showing the latest hourly price snapshot. Enable JavaScript for live 30-second updates and interactive tools.</p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

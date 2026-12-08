@@ -52,12 +52,19 @@ async function hydratePrices() {
 
     const updatedEl = document.querySelector<HTMLElement>('[data-gold-updated]');
     if (updatedEl) {
-      updatedEl.textContent = `تحديث ${timeAgo(spot.time, Date.now(), 'ar')} · ${spot.source}`;
+      updatedEl.textContent = `تحديث ${timeAgo(spot.time, Date.now(), 'ar')}`;
     }
 
     const sourceEl = document.querySelector<HTMLElement>('[data-gold-source]');
     if (sourceEl) {
       sourceEl.textContent = spot.source;
+    }
+
+    const utcEl = document.querySelector<HTMLTimeElement>('[data-gold-updated-utc]');
+    if (utcEl) {
+      const iso = new Date(spot.time).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      utcEl.setAttribute('datetime', iso);
+      utcEl.textContent = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
     }
   } catch {
     /* keep prerendered build-time snapshot when offline */

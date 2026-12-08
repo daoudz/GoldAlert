@@ -22,19 +22,33 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 
+function resolveTab(): Tab {
+  const h = location.hash.replace(/^#\/?/, '').replace(/\/+$/, '').toLowerCase() as Tab;
+  if (TABS.some((x) => x.id === h)) return h;
+  const p = location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as Tab;
+  if (TABS.some((x) => x.id === p)) return p;
+  return 'home';
+}
+
 function useHashTab(): Tab {
-  const read = (): Tab => {
-    const h = location.hash.replace(/^#\/?/, '') as Tab;
-    return TABS.some((x) => x.id === h) ? h : 'home';
-  };
-  const [tab, setTab] = useState<Tab>(read);
+  const [tab, setTab] = useState<Tab>(resolveTab);
   useEffect(() => {
+    if (location.hash && location.pathname !== '/') {
+      history.replaceState(null, '', `/${location.hash}`);
+    }
     const on = () => {
-      setTab(read());
+      if (location.hash && location.pathname !== '/') {
+        history.replaceState(null, '', `/${location.hash}`);
+      }
+      setTab(resolveTab());
       window.scrollTo({ top: 0 });
     };
     window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
+    window.addEventListener('popstate', on);
+    return () => {
+      window.removeEventListener('hashchange', on);
+      window.removeEventListener('popstate', on);
+    };
   }, []);
   return tab;
 }

@@ -15,6 +15,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/prerender-seo.ts",
     "verify:build": "node scripts/verify-build.ts",
+    "og:generate": "node scripts/generate-og-image.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/test.ts",

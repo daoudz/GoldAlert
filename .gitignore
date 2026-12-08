@@ -2,5 +2,6 @@ node_modules
 dist
 dev-dist
 .alert-state
+.prerender-cache
 *.log
 .DS_Store

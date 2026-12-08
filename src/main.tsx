@@ -5,7 +5,9 @@ import { start } from './store.ts';
 import { startAlerts } from './notify.ts';
 import './styles.css';
 
-render(<App />, document.getElementById('app')!);
+const root = document.getElementById('app')!;
+root.replaceChildren();
+render(<App />, root);
 start();
 startAlerts();
 
