@@ -38,35 +38,11 @@ jobs:
         with:
           path: .prerender-cache
           key: prerender-price-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site-dist
-          path: dist
       # TODO (cleanup phase): remove configure-pages and upload-pages-artifact after Hostinger is verified live
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-
-  publish-hostinger:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: site-dist
-          path: dist
-      - name: Push dist to hostinger branch
-        run: |
-          cd dist
-          git init -b hostinger
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Deploy ${{ github.sha }}"
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git push --force origin hostinger
 
   # TODO (cleanup phase): remove this GitHub Pages deploy job after Hostinger is verified live and turn off Pages in repo settings
   deploy:

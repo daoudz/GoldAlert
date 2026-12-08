@@ -875,7 +875,7 @@ test('resolveSnapshot handles live fetch, invalid FX rate, cached outage fallbac
   }
 });
 
-test('deploy workflow publishes dist to hostinger branch, keeps Pages deploy until cleanup, and uses dispatch/push', () => {
+test('deploy workflow keeps Pages deploy, syncs feat/hostinger-deploy without force push, and uses dispatch/push', () => {
   const yml = readFileSync(resolve(process.cwd(), '.github/workflows/deploy.yml'), 'utf8');
   assert.equal(/\bschedule:/m.test(yml), false);
   assert.match(yml, /workflow_dispatch:/);
@@ -885,8 +885,7 @@ test('deploy workflow publishes dist to hostinger branch, keeps Pages deploy unt
   assert.match(yml, /id-token:\s*write/);
   assert.match(yml, /concurrency:/);
   assert.match(yml, /prerender-price-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/);
-  assert.match(yml, /actions\/upload-artifact@v4[\s\S]*name:\s*site-dist/);
-  assert.match(yml, /publish-hostinger:[\s\S]*actions\/download-artifact@v4[\s\S]*git push --force origin hostinger/);
+  assert.equal(/publish-hostinger:/.test(yml), false);
   assert.match(yml, /actions\/configure-pages@v5/);
   assert.match(yml, /actions\/upload-pages-artifact@v3/);
   assert.match(yml, /actions\/deploy-pages@v4/);
