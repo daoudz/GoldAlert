@@ -877,7 +877,7 @@ test('resolveSnapshot handles live fetch, invalid FX rate, cached outage fallbac
 
 test('deploy workflow configures hourly cron, manual dispatch, push, concurrency, and Pages permissions', () => {
   const yml = readFileSync(resolve(process.cwd(), '.github/workflows/deploy.yml'), 'utf8');
-  assert.match(yml, /cron:\s*'7 \* \* \* \*'/);
+  assert.match(yml, /cron:\s*'17 \* \* \* \*'/);
   assert.match(yml, /workflow_dispatch:/);
   assert.match(yml, /branches:\s*\[main\]/);
   assert.match(yml, /contents:\s*read/);
