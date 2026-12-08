@@ -6,8 +6,6 @@ name: Gold price push alerts
 # ALERT_BELOW, ALERT_ABOVE, DAILY_SUMMARY_HOUR_UTC ("off" to disable), SIGNALS.
 
 on:
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -65,7 +63,7 @@ jobs:
           key: alert-state-${{ github.run_id }}
 
       - name: Trigger hourly site rebuild if stale (>50 min)
-        if: ${{ github.event_name == 'schedule' && (steps.alerts.outcome == 'success' || steps.alerts.outcome == 'skipped') }}
+        if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.alerts.outcome == 'success' || steps.alerts.outcome == 'skipped') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

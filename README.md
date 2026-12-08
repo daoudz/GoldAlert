@@ -155,6 +155,19 @@ At build time (`npm run build`), [`scripts/prerender-seo.ts`](scripts/prerender-
 
 ---
 
+## 🌐 Hosting on Hostinger
+
+GitHub Actions builds the static `dist/` bundle (including hourly prerendered SAR prices and SEO pages) and pushes only the built root files to the `hostinger` branch via `.github/workflows/deploy.yml`:
+
+- **Git Auto-Deploy (hPanel → Advanced → Git):** Connect `daoudz/GoldAlert` on branch `hostinger`, deploy into `public_html`, and enable auto-deploy on push so every build publishes straight to `https://goldalert.live`.
+- **Reliable Scheduling via Hostinger Cron Jobs:** Because GitHub Actions `schedule:` crons are throttled on public repositories, two PHP CLI scripts in [`hostinger/`](hostinger/) trigger `workflow_dispatch` reliably from Hostinger:
+  - [`hostinger/dispatch-deploy.php`](hostinger/dispatch-deploy.php) (`7 * * * *` UTC) — hourly site rebuild & prerender.
+  - [`hostinger/dispatch-alerts.php`](hostinger/dispatch-alerts.php) (`*/30 * * * *` UTC) — 30-minute gold price alert check (`ntfy.sh`).
+- **Token Security:** Store the fine-grained GitHub PAT (`Actions: Read and write` for `daoudz/GoldAlert`) in `~/.github-dispatch-token` in your hosting home directory — **never inside `public_html`**, and upload both PHP scripts outside `public_html`.
+- **Post-Migration Cleanup:** Once Hostinger is verified live on `https://goldalert.live`, remove the legacy GitHub Pages `deploy` job (`pages: write` / `id-token: write`) from `.github/workflows/deploy.yml` and disable GitHub Pages in repo settings.
+
+---
+
 ## 🛠️ Tech Stack & Local Development
 
 - **UI:** [Preact](https://preactjs.com/) + [`@preact/signals`](https://github.com/preactjs/signals) + TypeScript + Vite

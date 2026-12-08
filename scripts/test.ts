@@ -875,28 +875,39 @@ test('resolveSnapshot handles live fetch, invalid FX rate, cached outage fallbac
   }
 });
 
-test('deploy workflow configures hourly cron, manual dispatch, push, concurrency, and Pages permissions', () => {
+test('deploy workflow publishes dist to hostinger branch, keeps Pages deploy until cleanup, and uses dispatch/push', () => {
   const yml = readFileSync(resolve(process.cwd(), '.github/workflows/deploy.yml'), 'utf8');
-  assert.match(yml, /cron:\s*'17 \* \* \* \*'/);
+  assert.equal(/\bschedule:/m.test(yml), false);
   assert.match(yml, /workflow_dispatch:/);
   assert.match(yml, /branches:\s*\[main\]/);
-  assert.match(yml, /contents:\s*read/);
+  assert.match(yml, /contents:\s*write/);
   assert.match(yml, /pages:\s*write/);
   assert.match(yml, /id-token:\s*write/);
   assert.match(yml, /concurrency:/);
   assert.match(yml, /prerender-price-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/);
+  assert.match(yml, /actions\/upload-artifact@v4[\s\S]*name:\s*site-dist/);
+  assert.match(yml, /publish-hostinger:[\s\S]*actions\/download-artifact@v4[\s\S]*git push --force origin hostinger/);
   assert.match(yml, /actions\/configure-pages@v5/);
   assert.match(yml, /actions\/upload-pages-artifact@v3/);
   assert.match(yml, /actions\/deploy-pages@v4/);
 });
 
-test('alerts workflow triggers deploy.yml on schedule with 50-minute throttle and actions: write permission', () => {
+test('alerts workflow triggers deploy.yml on schedule or workflow_dispatch with 50-minute throttle and Hostinger PHP scripts exist', () => {
   const alertsYml = readFileSync(resolve(process.cwd(), '.github/workflows/alerts.yml'), 'utf8');
+  assert.equal(/\bschedule:/m.test(alertsYml), false);
+  assert.match(alertsYml, /workflow_dispatch:/);
   assert.match(alertsYml, /actions:\s*write/);
   assert.match(alertsYml, /id:\s*alerts/);
-  assert.match(alertsYml, /github\.event_name\s*==\s*'schedule'/);
+  assert.match(alertsYml, /github\.event_name\s*==\s*'schedule'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'/);
   assert.match(alertsYml, /steps\.alerts\.outcome\s*==\s*'success'\s*\|\|\s*steps\.alerts\.outcome\s*==\s*'skipped'/);
   assert.match(alertsYml, /-lt\s+50/);
   assert.match(alertsYml, /gh workflow run deploy\.yml --ref main/);
   assert.match(alertsYml, /APP_URL:\s*https:\/\/goldalert\.live/);
+
+  const deployPhp = readFileSync(resolve(process.cwd(), 'hostinger/dispatch-deploy.php'), 'utf8');
+  const alertsPhp = readFileSync(resolve(process.cwd(), 'hostinger/dispatch-alerts.php'), 'utf8');
+  assert.match(deployPhp, /\$workflow\s*=\s*'deploy\.yml';/);
+  assert.match(alertsPhp, /\$workflow\s*=\s*'alerts\.yml';/);
+  assert.match(deployPhp, /\/\.github-dispatch-token/);
+  assert.match(alertsPhp, /\/\.github-dispatch-token/);
 });
